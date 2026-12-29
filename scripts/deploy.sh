@@ -87,11 +87,19 @@ start_tag() {
 }
 
 show_status() {
-  local rev
+  local rev main note
   rev="$(running_revision)"
   git fetch -q origin main < /dev/null 2>/dev/null || true
   echo "Commit đang chạy : ${rev:-không rõ (container chưa chạy hoặc image chưa có nhãn)}"
-  echo "origin/main      : $(git rev-parse --short=7 origin/main 2>/dev/null || echo '?') (lệch → CI commit mới chưa xong hoặc đỏ)"
+  main="$(git rev-parse --verify -q origin/main 2>/dev/null | cut -c1-7 || true)"
+  if [ -z "$rev" ] || [ -z "$main" ]; then
+    note=""
+  elif [ "$rev" = "$main" ]; then
+    note=" (khớp)"
+  else
+    note=" (lệch → chưa deploy bản mới, hoặc CI chưa xong/đỏ)"
+  fi
+  echo "origin/main      : ${main:-?}${note}"
   echo "API              : $(api_ping)"
   echo "DATA_VOLUME      : $DATA_VOLUME"
   echo "Container gắn vol:"
