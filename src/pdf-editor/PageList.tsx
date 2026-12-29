@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type * as pdfjs from 'pdfjs-dist'
 import type { Annotation, PageImageRegion, TextRegion, TextStyle, Tool } from '../types'
 import { clamp } from './geometry'
-import { PdfCanvas } from './PdfCanvas'
+import { PdfCanvas, type SearchHit } from './PdfCanvas'
 import { FIT_PADDING, fitZoom, pickCurrentPage, anchorScrollDelta, type ClientRectLike } from './viewMath'
 
 export interface PageListProps {
@@ -31,6 +31,7 @@ export interface PageListProps {
   showBoundingBoxes?: boolean
   aspectLocked?: boolean
   pageImages?: Record<number, PageImageRegion[]>
+  searchHits?: SearchHit[]
 }
 
 interface PageDimensions {
@@ -66,6 +67,7 @@ export function PageList({
   showBoundingBoxes,
   aspectLocked,
   pageImages,
+  searchHits,
 }: PageListProps) {
   const localContainerRef = useRef<HTMLDivElement>(null)
   const containerRef = externalContainerRef || localContainerRef
@@ -74,7 +76,6 @@ export function PageList({
   const [visiblePageNumbers, setVisiblePageNumbers] = useState<Set<number>>(
     () => new Set(Array.from({ length: Math.min(pageCount, 6) }, (_, i) => i + 1)),
   )
-  const visibleAreasRef = useRef<number[]>([])
   const onCurrentPageChangeRef = useRef(onCurrentPageChange)
   useEffect(() => {
     onCurrentPageChangeRef.current = onCurrentPageChange
@@ -278,7 +279,6 @@ export function PageList({
       }
       if (!cancelled) {
         setDimensions(dims)
-        visibleAreasRef.current = new Array(pageCount).fill(0)
       }
     })()
 
@@ -301,14 +301,8 @@ export function PageList({
         if (isNaN(pageIndex)) continue
         const pageNumber = pageIndex + 1
 
-        if (entry.isIntersecting) {
-          intersectingSet.add(pageNumber)
-          visibleAreasRef.current[pageIndex] =
-            entry.intersectionRect.width * entry.intersectionRect.height
-        } else {
-          intersectingSet.delete(pageNumber)
-          visibleAreasRef.current[pageIndex] = 0
-        }
+        if (entry.isIntersecting) intersectingSet.add(pageNumber)
+        else intersectingSet.delete(pageNumber)
       }
 
       // Limit active rendered canvases to at most 6 (centered around currentPage)
@@ -321,16 +315,32 @@ export function PageList({
       }
       setVisiblePageNumbers(new Set(activePages))
 
-      // Throttle current page detection to <= 10 times/sec (100ms)
-      if (!throttleTimeout) {
-        throttleTimeout = setTimeout(() => {
-          throttleTimeout = null
-          const next = pickCurrentPage(visibleAreasRef.current, currentPage)
-          if (next !== currentPage && next >= 1 && next <= pageCount) {
-            onCurrentPageChangeRef.current(next)
-          }
-        }, 100)
-      }
+      scheduleCurrentPage()
+    }
+
+    // Vùng quan sát rộng hơn màn hình (rootMargin) để vẽ sẵn trang, nên trang hiện tại phải đo riêng
+    // theo phần thật sự nhìn thấy; đo cả khi cuộn vì cuộn trong vùng đó không phát sinh sự kiện quan sát.
+    const measureVisibleAreas = () => {
+      const view = container.getBoundingClientRect()
+      return pageRefs.current.slice(0, pageCount).map((el, i) => {
+        if (!el || !intersectingSet.has(i + 1)) return 0
+        const r = el.getBoundingClientRect()
+        const width = Math.min(r.right, view.right) - Math.max(r.left, view.left)
+        const height = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top)
+        return width > 0 && height > 0 ? width * height : 0
+      })
+    }
+
+    // Throttle current page detection to <= 10 times/sec (100ms)
+    function scheduleCurrentPage() {
+      if (throttleTimeout) return
+      throttleTimeout = setTimeout(() => {
+        throttleTimeout = null
+        const next = pickCurrentPage(measureVisibleAreas(), currentPage)
+        if (next !== currentPage && next >= 1 && next <= pageCount) {
+          onCurrentPageChangeRef.current(next)
+        }
+      }, 100)
     }
 
     if (typeof IntersectionObserver === 'undefined') {
@@ -346,9 +356,11 @@ export function PageList({
     pageRefs.current.forEach((el) => {
       if (el) observer.observe(el)
     })
+    container.addEventListener('scroll', scheduleCurrentPage, { passive: true })
 
     return () => {
       if (throttleTimeout) clearTimeout(throttleTimeout)
+      container.removeEventListener('scroll', scheduleCurrentPage)
       observer.disconnect()
     }
   }, [dimensions, pageCount, currentPage, containerRef])
@@ -410,6 +422,7 @@ export function PageList({
                 showBoundingBoxes={showBoundingBoxes}
                 aspectLocked={aspectLocked}
                 pageImages={pageImages?.[pageNumber] || []}
+                searchHits={searchHits?.filter((hit) => hit.page === pageNumber)}
               />
             ) : (
               <div

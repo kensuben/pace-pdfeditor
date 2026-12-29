@@ -1,0 +1,180 @@
+/* Lớp của các đối tượng trên trang chỉ tính trong vùng tài liệu, không đè lên hộp tìm kiếm */
+.editor-body .document-area {
+  isolation: isolate;
+}
+
+.find-panel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 20;
+  width: 340px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(12, 35, 64, 0.18);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+/* Bảng Thuộc tính nằm bên phải trên màn hình lớn: đặt hộp tìm kiếm bên trái nó */
+.editor-body:has(.properties-panel) .find-panel {
+  right: 272px;
+}
+
+.find-head,
+.find-row,
+.find-options,
+.find-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.find-head {
+  justify-content: space-between;
+}
+
+.find-panel > * {
+  flex-shrink: 0;
+}
+
+.find-panel input[type='text'] {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid #bfc9d6;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.find-row .icon-button {
+  flex: 0 0 auto;
+}
+
+.find-status {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.find-options {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.find-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.find-actions button {
+  flex: 1;
+  height: 34px;
+  border: 1px solid #bfc9d6;
+  border-radius: 4px;
+  background: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.find-actions .find-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.find-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.find-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.find-panel > .find-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  flex-shrink: 1;
+  min-height: 60px;
+  max-height: 260px;
+  border-top: 1px solid var(--line);
+}
+
+.find-results button {
+  display: block;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-bottom: 1px solid #eef1f5;
+  background: transparent;
+  text-align: left;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.find-results button:hover {
+  background: #f4f8fc;
+}
+
+.find-results button.active {
+  background: #e8f0fb;
+}
+
+.find-results small {
+  display: block;
+  color: var(--muted);
+}
+
+.find-results mark {
+  background: #ffe28a;
+  color: inherit;
+}
+
+.find-hit {
+  position: absolute;
+  z-index: 4;
+  background: rgba(255, 205, 60, 0.3);
+  pointer-events: none;
+}
+
+.find-hit.active {
+  background: rgba(255, 170, 0, 0.35);
+  outline: 2px solid #d97706;
+  outline-offset: 1px;
+}
+
+@media (max-width: 560px) {
+  .find-panel {
+    top: 8px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-width: none;
+    max-height: 60%;
+  }
+
+  .find-results {
+    max-height: 120px;
+  }
+}

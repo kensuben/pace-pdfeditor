@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type * as pdfjs from 'pdfjs-dist'
 import type { Annotation, PageImageRegion, Point, TextRegion, TextStyle, Tool } from '../types'
 import { clamp, uid } from './geometry'
-import { groupTextItemsIntoLines, groupLinesIntoBlocks } from './textExtraction'
+import { extractPageRegions } from './textExtraction'
 import { cssFontStack } from './fonts'
 import { SelectionFrame } from './selection/SelectionFrame'
 import { getBounds, moveBy, nudgeDelta } from './selection/geometry'
@@ -38,6 +38,18 @@ export interface PdfCanvasProps {
   showBoundingBoxes?: boolean
   aspectLocked?: boolean
   pageImages?: PageImageRegion[]
+  searchHits?: SearchHit[]
+}
+
+/** Khối chữ có kết quả tìm kiếm, toạ độ chuẩn hoá theo trang. */
+export interface SearchHit {
+  key: string
+  page: number
+  x: number
+  y: number
+  width: number
+  height: number
+  active: boolean
 }
 
 export function PdfCanvas({
@@ -61,6 +73,7 @@ export function PdfCanvas({
   showBoundingBoxes,
   aspectLocked,
   pageImages = [],
+  searchHits,
 }: PdfCanvasProps) {
   const isDesktop = useDesktopEditor()
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -140,11 +153,8 @@ export function PdfCanvas({
     ;(async () => {
       const page = await pdf.getPage(pageNumber)
       pageRef.current = page
-      const viewport = page.getViewport({ scale: 1 })
-      const content = await page.getTextContent()
+      const regions = await extractPageRegions(page, pageNumber)
       if (cancelled) return
-      const rawLines = groupTextItemsIntoLines(content.items, content.styles, viewport, pageNumber)
-      const regions = groupLinesIntoBlocks(rawLines, viewport, pageNumber)
       onTextRegionsRef.current(regions)
     })().catch(console.error)
     return () => {
@@ -754,6 +764,18 @@ export function PdfCanvas({
               />
             )
           })}
+        {searchHits?.map((hit) => (
+          <div
+            key={hit.key}
+            className={`find-hit${hit.active ? ' active' : ''}`}
+            style={{
+              left: `${hit.x * 100}%`,
+              top: `${hit.y * 100}%`,
+              width: `${hit.width * 100}%`,
+              height: `${hit.height * 100}%`,
+            }}
+          />
+        ))}
         {selectedAnnotation && !inlineEdit && !selectedAnnotation.deleted && (
           <SelectionFrame
             annotation={preview && preview.id === selectedAnnotation.id ? preview : selectedAnnotation}
