@@ -243,7 +243,7 @@
     <ul>
       <li>Kéo, đổi kích thước, xoay, lật, thay, cắt, xoá (phím <kbd>Delete</kbd>): mỗi thao tác là một bước <b>Undo</b>. Các nút xoay/lật/thay/cắt cũng dùng được cho <b>ảnh bạn chèn</b>.</li>
       <li>Khi xuất, ảnh gốc <b>giữ nguyên chất lượng</b>, chỉ đổi vị trí/hướng; ảnh đã xoá được <b>bỏ khỏi file</b>.</li>
-      <li>Ảnh nằm nghiêng chưa sửa được: rê chuột thấy <i>Ảnh này chưa hỗ trợ sửa</i>. Ảnh lồng trong khối đặc biệt của PDF thì chưa được nhận (không có khung).</li>
+      <li>Ảnh nằm nghiêng chưa sửa được: rê chuột thấy <i>Ảnh này chưa hỗ trợ sửa</i>. Ảnh lồng trong khối (Form XObject) và ảnh inline cũng chọn được; chỉ một số khối có hiệu ứng trong suốt, hoạ tiết lặp hoặc lớp ẩn/hiện là chưa nhận (không có khung).</li>
       <li>Ảnh có sẵn không đổi được độ mờ.</li>
     </ul>
     <div class="note warn"><b>Lưu ý:</b>
@@ -252,6 +252,23 @@
         <li><b>Xoá hoặc thay chữ ký, con dấu</b> trên văn bản đã ký/đóng dấu có thể làm sai lệch giá trị pháp lý của văn bản. Chỉ làm khi bạn có quyền chỉnh sửa văn bản đó.</li>
       </ul>
     </div>
+
+    <h3>Sắp lớp</h3>
+    <p>Khi các đối tượng đè lên nhau, chọn một đối tượng rồi dùng nhóm <b>Sắp lớp</b> trong bảng Thuộc tính.</p>
+    <figure>
+      <a class="zoomable" href="img/29-pdf-sap-lop.jpg" target="_blank" rel="noopener" title="Bấm để xem ảnh kích thước đầy đủ"><img src="img/29-pdf-sap-lop.jpg" alt="Ảnh đang chọn trên trang PDF và nhóm Sắp lớp gồm bốn nút trong bảng Thuộc tính" loading="lazy" width="1440" height="960"></a>
+      <figcaption><span class="n">1</span> Đối tượng đang chọn. <span class="n">2</span> Bốn nút, từ trái sang: lên trên cùng, lên một lớp, xuống một lớp, xuống dưới cùng (dữ liệu giả).</figcaption>
+    </figure>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Thao tác</th><th>Phím tắt</th></tr></thead>
+      <tbody>
+        <tr><td>Lên một lớp / xuống một lớp</td><td><kbd>Ctrl</kbd> + <kbd>]</kbd> / <kbd>Ctrl</kbd> + <kbd>[</kbd></td></tr>
+        <tr><td>Lên trên cùng / xuống dưới cùng</td><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>]</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>[</kbd></td></tr>
+        <tr><td>Hoàn tác (Undo)</td><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td></tr>
+        <tr><td>Làm lại (Redo)</td><td><kbd>Ctrl</kbd> + <kbd>Y</kbd> hoặc <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td></tr>
+      </tbody>
+    </table></div>
+    <div class="note info">Đưa ảnh có sẵn <b>xuống dưới cùng</b> thì màn hình chưa thể hiện đúng thứ tự so với nội dung gốc của trang; file xuất ra sẽ đúng.</div>
 
     <div class="note bad"><b>Nhớ Xuất PDF trước khi đóng tab hoặc tải lại trang.</b> Thay đổi chỉ nằm trong trình duyệt cho tới khi bạn xuất file.</div>
     <div class="note info"><b>Chữ ký nét vẽ ≠ chữ ký số.</b> Công cụ <i>Chữ ký</i> chỉ tạo hình chữ ký hiển thị, không có giá trị như chữ ký số có chứng thư. Văn bản cần ký số hợp lệ phải dùng nút <i>Ký số</i>.</div>
@@ -349,8 +366,8 @@
           <tbody>
             <tr><td>Xoá ngày giờ bình luận và sửa đổi</td><td>Tắt</td><td>Bật nếu thời điểm góp ý có thể giúp đoán ra người viết.</td></tr>
             <tr><td>Thay thế tên người được @mention</td><td>Bật</td><td>Nên giữ bật. Tắt thì tên và email người được nhắc còn trong file.</td></tr>
-            <tr><td>Thay thế tên trong nội dung bình luận</td><td>Tắt</td><td>Bật nếu bình luận có câu kiểu "anh Nam xem lại". Chỉ thay đúng tên đầy đủ của người góp ý.</td></tr>
-            <tr><td>Làm sạch thuộc tính tài liệu</td><td>Bật</td><td>Nên giữ bật (xoá người tạo, người sửa cuối, công ty…).</td></tr>
+            <tr><td>Thay thế tên trong nội dung bình luận</td><td>Tắt</td><td>Bật nếu bình luận có câu kiểu "anh Nam xem lại". Chỉ thay đúng tên đầy đủ của người góp ý; tên có từ hai chữ trở lên không phân biệt hoa thường.</td></tr>
+            <tr><td>Làm sạch thuộc tính tài liệu</td><td>Bật</td><td>Nên giữ bật (xoá người tạo, người sửa cuối, công ty, ảnh thu nhỏ trang đầu…).</td></tr>
             <tr><td>Thuộc tính tuỳ chỉnh (custom.xml)</td><td>Giữ nhãn bảo mật MSIP</td><td>Giữ mặc định để không mất nhãn phân loại bảo mật (Sensitivity label).</td></tr>
             <tr><td>Chữ đã xoá (Track Changes)</td><td><b>Che như chữ thường</b></td><td><i>Bỏ hẳn phần chữ đã xoá</i>: file gọn nhất, tương đương Accept các thay đổi xoá. <i>Giữ nguyên (chỉ cảnh báo)</i>: chỉ khi cần đối chiếu nguyên văn, và <b>không</b> dùng file đó với AI.</td></tr>
           </tbody>
@@ -366,10 +383,18 @@
           <figcaption>Tên file mặc định <code>document_anonymized.docx</code> (vì tên file gốc thường chứa tên người); có thể chọn giữ tên gốc.</figcaption>
         </figure>
       </li>
+      <li>
+        <b>Xem và tải lịch sử ẩn danh</b> (nếu cần đối chiếu hoặc lưu hồ sơ): thẻ <i>Lịch sử ẩn danh</i> liệt kê từng nội dung đã thay, che hoặc xoá, kèm vị trí trong tài liệu.
+        <figure>
+          <a class="zoomable" href="img/28-word-lich-su.jpg" target="_blank" rel="noopener" title="Bấm để xem ảnh kích thước đầy đủ"><img src="img/28-word-lich-su.jpg" alt="Thẻ Lịch sử ẩn danh với bảng nội dung gốc, nội dung sau ẩn danh, vị trí và phần tải danh sách Excel" loading="lazy" width="1040" height="684"></a>
+          <figcaption><span class="n">1</span> Từng nội dung đã ẩn danh. <span class="n">2</span> Chọn bản tải về: <b>Bản nội bộ</b> có nội dung gốc, hoặc <b>Bản không có nội dung gốc</b>. <span class="n">3</span> Đánh dấu để danh sách tự tải cùng lúc với tài liệu (dữ liệu giả).</figcaption>
+        </figure>
+        <p>Danh sách là file Excel, có sẵn bộ lọc theo loại thông tin. Đoạn được đếm theo thứ tự trong file, tính cả đoạn trống và đoạn trong bảng.</p>
+      </li>
       <li><b>Bấm "Xoá khỏi bộ nhớ"</b> khi xong việc, nhất là trên máy dùng chung.</li>
     </ol>
 
-    <div class="note bad"><b>File mapping (JSON) chứa tên thật.</b> Tuỳ chọn "Tải file mapping" cho biết <i>Người góp ý 1</i> là ai. File này cũng chứa tên pháp nhân và giá trị gốc của thông tin đã che. Chỉ lưu nội bộ khi thật sự cần, <b>tuyệt đối không</b> tải file này lên công cụ AI hay gửi ra ngoài.</div>
+    <div class="note bad"><b>File mapping (JSON) chứa tên thật.</b> Tuỳ chọn "Tải file mapping" cho biết <i>Người góp ý 1</i> là ai. File này cũng chứa tên pháp nhân và giá trị gốc của thông tin đã che. Chỉ lưu nội bộ khi thật sự cần, <b>tuyệt đối không</b> tải file này lên công cụ AI hay gửi ra ngoài. <b>Danh sách lịch sử bản nội bộ</b> cũng vậy.</div>
   </section>
 
   <!-- 4. Kết quả -->
@@ -411,7 +436,7 @@
       <li>Tên file tải lên không chứa tên người hoặc tên khách hàng.</li>
       <li>Chỉ dùng <b>công cụ AI đã được PACE phê duyệt</b>.</li>
       <li>Tài liệu không thuộc nhóm nội dung cốt lõi (học liệu, nội dung tư vấn, tài liệu chiến lược) chưa được phép xử lý bằng AI.</li>
-      <li>Không tải kèm file mapping (JSON).</li>
+      <li>Không đưa lên cùng file mapping (JSON) hay danh sách lịch sử <b>bản nội bộ</b>.</li>
     </ul>
   </section>
 
@@ -438,7 +463,9 @@
     <details><summary>Đóng tab rồi mở lại thì mất hết chỉnh sửa PDF?</summary>
       <p>Đúng. Hãy bấm <b>Xuất PDF</b> để lưu file trước khi đóng tab hoặc tải lại trang.</p></details>
     <details><summary>Kết quả FAIL ở "customXml" là gì?</summary>
-      <p>Đó là dữ liệu ẩn do SharePoint/OneDrive gắn vào file (ví dụ trường "Người phụ trách"). Công cụ chỉ cảnh báo, không tự sửa phần này. Cách đơn giản: copy toàn bộ nội dung sang một file Word mới tạo trên máy rồi chạy lại, hoặc liên hệ bộ phận IT.</p></details>
+      <p>Đó là dữ liệu ẩn do SharePoint/OneDrive hoặc mẫu Word gắn vào file (ví dụ trường "Người phụ trách"). Pháp nhân, người đại diện, từ khoá, email và số nhận diện được trong đó sẽ được thay tự động. Nếu vẫn báo FAIL thì thường là <b>tên người góp ý</b>: thêm tên đó vào thẻ <i>Thay thế từ khoá</i> rồi chạy lại, hoặc copy toàn bộ nội dung sang một file Word mới.</p></details>
+    <details><summary>Chữ trong biểu đồ, SmartArt, mô tả hình có được ẩn danh không?</summary>
+      <p>Có, theo cùng các tên, từ khoá và mẫu nhận diện bạn đã chọn. <b>Chữ nằm trong ảnh</b> và <b>bảng Excel nhúng phía sau biểu đồ</b> thì không: hãy tự kiểm tra, hoặc dán biểu đồ dưới dạng ảnh.</p></details>
     <details><summary>Đổi nhãn sau khi đã chạy thì sao?</summary>
       <p>Kết quả cũ sẽ bị xoá và có dòng nhắc "Cấu hình đã thay đổi". Bấm <b>Ẩn danh tài liệu</b> lần nữa để tạo file mới.</p></details>
     <details><summary>Vì sao một địa chỉ / số trong văn bản không bị che?</summary>
@@ -452,7 +479,7 @@
     <details><summary>Cắt ảnh có xoá phần bị cắt khỏi file không?</summary>
       <p>Không. Cắt ảnh chỉ giới hạn vùng hiển thị; phần bị cắt vẫn nằm trong file PDF. Muốn bỏ hẳn thì xoá ảnh, hoặc dùng <i>Thay ảnh…</i> với một ảnh đã cắt sẵn.</p></details>
     <details><summary>Vì sao một ảnh trong PDF không chọn được?</summary>
-      <p>Hiện chỉ sửa được ảnh nằm thẳng, đặt trực tiếp trên trang. Ảnh nằm nghiêng có khung nhưng báo <i>chưa hỗ trợ sửa</i>; ảnh lồng trong khối đặc biệt (Form XObject) hoặc ảnh "inline" chưa được nhận nên không có khung. PDF dạng ảnh scan cả trang là một ảnh lớn duy nhất.</p></details>
+      <p>Hiện chỉ sửa được ảnh nằm thẳng. Ảnh nằm nghiêng có khung nhưng báo <i>chưa hỗ trợ sửa</i>; ảnh nằm trong khối có hiệu ứng trong suốt, hoạ tiết lặp hoặc lớp ẩn/hiện chưa được nhận nên không có khung. PDF dạng ảnh scan cả trang là một ảnh lớn duy nhất.</p></details>
     <details><summary>Chữ sửa xong trông khác font các dòng bên cạnh?</summary>
       <p>Công cụ nhận font gốc và dùng font tương đương có sẵn: Be Vietnam Pro, Arimo (thay Arial/Helvetica khi có dấu), Tinos (thay Times New Roman khi có dấu). Font khác (vd. font riêng của doanh nghiệp) sẽ được thay bằng font gần nhất trong số này. Cần giữ đúng font gốc thì sửa ở file gốc (Word…) rồi xuất lại PDF.</p></details>
     <details><summary>Vì sao danh sách font không còn Noto Sans?</summary>
