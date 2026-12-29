@@ -260,37 +260,62 @@ export function parseOcrTsv(
   })
 }
 
+/**
+ * Ghép từ OCR thành dòng theo thứ tự đọc.
+ * Duyệt từ trái sang phải và nối vào dòng có từ liền trước gần ngang hàng nhất. Không xếp theo mép
+ * trên: chữ có dấu ("HỢP") cao hơn chữ không dấu ("DỊCH") nên thứ tự từ sẽ bị đảo. So với từ liền
+ * trước, không so với cả dòng, để trang scan hơi nghiêng vẫn ghép đúng.
+ */
 export function groupOcrWordsIntoLines(
   words: TextRegion[],
   page: number,
   makeId: () => string = uid,
 ): TextRegion[] {
-  return words.sort((a, b) => a.y - b.y || a.x - b.x).reduce<TextRegion[]>((lines, word) => {
-    const centerY = word.y + word.height / 2
-    const current = lines.find((candidate) =>
-      Math.abs((candidate.y + candidate.height / 2) - centerY) <= Math.max(candidate.height, word.height) * 0.45 &&
-      word.x - (candidate.x + candidate.width) <= Math.max(0.025, word.height * 2.5),
-    )
-    if (!current) {
-      lines.push({
-        ...word,
-        id: `ocr-line-${page}-${lines.length}-${makeId()}`,
-        fontFamily: 'Helvetica',
-        color: '#000000',
-        align: 'left',
-      })
-      return lines
+  // anchor: từ gần nhất đủ cao để làm mốc; dấu chấm, gạch ngang đứng riêng không làm lệch mốc
+  const rows: { words: TextRegion[]; anchor: TextRegion; right: number }[] = []
+  const centerY = (r: TextRegion) => r.y + r.height / 2
+
+  for (const word of [...words].sort((a, b) => a.x - b.x || a.y - b.y)) {
+    let best: (typeof rows)[number] | undefined
+    let bestOffset = Infinity
+    for (const row of rows) {
+      const offset = Math.abs(centerY(row.anchor) - centerY(word))
+      if (offset > Math.max(row.anchor.height, word.height) * 0.5) continue
+      if (word.x - row.right > Math.max(0.025, word.height * 2.5, row.anchor.height * 2.5)) continue
+      if (offset < bestOffset) {
+        best = row
+        bestOffset = offset
+      }
     }
-    const right = Math.max(current.x + current.width, word.x + word.width)
-    const top = Math.min(current.y, word.y)
-    current.text = `${current.text} ${word.text}`
-    current.width = right - Math.min(current.x, word.x)
-    current.x = Math.min(current.x, word.x)
-    current.height = Math.max(current.y + current.height, word.y + word.height) - top
-    current.y = top
-    current.confidence = Math.min(current.confidence ?? 100, word.confidence ?? 100)
-    return lines
-  }, [])
+    if (!best) {
+      rows.push({ words: [word], anchor: word, right: word.x + word.width })
+      continue
+    }
+    best.words.push(word)
+    best.right = Math.max(best.right, word.x + word.width)
+    if (word.height >= best.anchor.height * 0.6) best.anchor = word
+  }
+
+  return rows
+    .map((row) => {
+      const x = Math.min(...row.words.map((w) => w.x))
+      const y = Math.min(...row.words.map((w) => w.y))
+      return {
+        ...row.words[0],
+        text: row.words.map((w) => w.text).join(' '),
+        x,
+        y,
+        width: row.right - x,
+        height: Math.max(...row.words.map((w) => w.y + w.height)) - y,
+        fontSize: Math.max(...row.words.map((w) => w.fontSize)),
+        confidence: Math.min(...row.words.map((w) => w.confidence ?? 100)),
+        fontFamily: 'Helvetica' as const,
+        color: '#000000',
+        align: 'left' as const,
+      }
+    })
+    .sort((a, b) => a.y - b.y || a.x - b.x)
+    .map((line, i) => ({ ...line, id: `ocr-line-${page}-${i}-${makeId()}` }))
 }
 
 function median(values: number[]): number {
