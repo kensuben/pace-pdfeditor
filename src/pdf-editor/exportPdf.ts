@@ -34,6 +34,7 @@ import { getPageView, viewSizePt, viewToPdf } from './pageGeometry'
 import { croppedImageMatrix } from './imagePlacement'
 import { removeTextInRegions, pagesWithRemainingText } from './engine/textRemoval'
 import { applyImageEdits, type ImageEdit } from './engine/imageTransform'
+import { pageHasXObject, promoteNestedImages } from './engine/promoteImages'
 import type { Rect, RemovalReport } from './engine/types'
 import type { RemainingTextReason } from './residualCheck'
 
@@ -210,6 +211,9 @@ export async function buildEditedPdfWithReport(
     const view = getPageView(p)
     const pageImgAnns = imageAnns.filter((a) => a.page === pageNumber)
     const edits: ImageEdit[] = []
+    if (pageImgAnns.some((a) => !pageHasXObject(doc, pageIndex, a.sourceImage!.resourceName))) {
+      promoteNestedImages(doc, pageIndex)
+    }
     for (const a of pageImgAnns) {
       if (a.deleted) {
         edits.push({

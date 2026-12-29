@@ -645,7 +645,7 @@ export async function inspectLoadedDocx(
   const deletedTextHits = await scanDeletedText(zip, entities)
   if (deletedTextHits.length > 0) {
     warnings.push(
-      'Tài liệu có chữ đã xoá trong Track Changes chứa thông tin cần che. Công cụ không xử lý phần này — hãy Accept/Reject All Changes trong Word trước khi upload.'
+      'Tài liệu có chữ đã xoá trong Track Changes chứa thông tin cần che. Phần này được xử lý theo lựa chọn "Chữ đã xoá (Track Changes)" bên dưới.'
     )
   }
 
@@ -657,10 +657,10 @@ export async function inspectLoadedDocx(
       warnings.push(`Phát hiện tệp đính kèm nhúng trong '${path}'. Cần kiểm tra thủ công.`)
     }
     if (path.startsWith('docProps/thumbnail')) {
-      warnings.push(`Phát hiện ảnh thu nhỏ tài liệu trong '${path}'.`)
+      warnings.push(`Phát hiện ảnh thu nhỏ trang đầu trong '${path}'. Ảnh này được bỏ khi bật "Làm sạch thuộc tính tài liệu".`)
     }
     if (path.startsWith('customXml/')) {
-      warnings.push(`Phát hiện thành phần dữ liệu tuỳ chỉnh trong '${path}'.`)
+      warnings.push(`Phát hiện dữ liệu ẩn (customXml) trong '${path}'. Tên, từ khoá, email và số đã khai báo trong đó cũng được thay.`)
     }
 
     if (path.endsWith('.rels')) {

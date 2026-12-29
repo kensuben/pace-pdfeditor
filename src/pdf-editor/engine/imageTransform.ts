@@ -1,20 +1,23 @@
 import type { PDFDocument } from 'pdf-lib'
 import { PDFDict, PDFName, PDFRawStream, PDFStream } from 'pdf-lib'
 import type { ContentOp, Rect } from './types'
+import { ClipTracker, containsRect, intersectRects, mapRect } from './clipTracker'
 import { tokenizeContent, serializeContent } from './contentTokenizer'
 import { readPageContent, writePageContent } from './pageContent'
 import { multMatrix, applyMatrix } from './textGeometry'
+
+type Matrix = [number, number, number, number, number, number]
 
 export interface ImageEdit {
   resourceName: string
   occurrence: number
   newBbox?: Rect
-  targetMatrix?: [number, number, number, number, number, number]
+  targetMatrix?: Matrix
   clip?: Rect
   replaceWith?: { name: string }
   remove?: boolean
   layer?: 'top' | 'bottom'
-  pageMatrix?: [number, number, number, number, number, number]
+  pageMatrix?: Matrix
 }
 
 
@@ -23,8 +26,8 @@ export interface ImageEdit {
  * Returns null if the matrix is singular (determinant ~ 0).
  */
 export function invertMatrix(
-  m: [number, number, number, number, number, number],
-): [number, number, number, number, number, number] | null {
+  m: Matrix,
+): Matrix | null {
   const [a, b, c, d, e, f] = m
   const det = a * d - b * c
   if (Math.abs(det) < 1e-12) return null
@@ -44,23 +47,13 @@ export function invertMatrix(
  * - newBbox: wraps the `Do` operator in `q M cm Do Q` where M = CTM × U × CTM⁻¹.
  * If difference from old bbox is < 0.5pt on all edges, no modification is made.
  */
-function makeLayerOps(edit: ImageEdit): ContentOp[] {
+function makeLayerOps(edit: ImageEdit, clip: Rect | undefined): ContentOp[] {
   const resName = edit.replaceWith ? edit.replaceWith.name : edit.resourceName
   const cleanName = resName.startsWith('/') ? resName : `/${resName}`
   const ops: ContentOp[] = [{ operator: 'q', operands: [] }]
 
-  if (edit.clip) {
-    ops.push({
-      operator: 're',
-      operands: [
-        { type: 'number', value: edit.clip.x },
-        { type: 'number', value: edit.clip.y },
-        { type: 'number', value: edit.clip.width },
-        { type: 'number', value: edit.clip.height },
-      ],
-    })
-    ops.push({ operator: 'W', operands: [] })
-    ops.push({ operator: 'n', operands: [] })
+  if (clip) {
+    ops.push(...rectClipOps(clip))
   }
 
   const m = edit.pageMatrix || [1, 0, 0, 1, 0, 0]
@@ -84,6 +77,19 @@ function makeLayerOps(edit: ImageEdit): ContentOp[] {
   ops.push({ operator: 'Q', operands: [] })
   return ops
 }
+
+function rectClipOps(r: Rect): ContentOp[] {
+  return [
+    {
+      operator: 're',
+      operands: [r.x, r.y, r.width, r.height].map((value) => ({ type: 'number' as const, value })),
+    },
+    { operator: 'W', operands: [] },
+    { operator: 'n', operands: [] },
+  ]
+}
+
+const UNIT_SQUARE: Rect = { x: 0, y: 0, width: 1, height: 1 }
 
 export function applyImageEdits(
   doc: PDFDocument,
@@ -115,18 +121,65 @@ export function applyImageEdits(
   const xobjDictRaw = resolvedRes instanceof PDFDict ? resolvedRes.lookup(PDFName.of('XObject')) : null
   const xobjDict = xobjDictRaw instanceof PDFDict ? xobjDictRaw : xobjDictRaw ? doc.context.lookup(xobjDictRaw) : null
 
-  let ctm: [number, number, number, number, number, number] = [1, 0, 0, 1, 0, 0]
-  const ctmStack: Array<[number, number, number, number, number, number]> = []
+  let ctm: Matrix = [1, 0, 0, 1, 0, 0]
+  const ctmStack: Array<Matrix> = []
   const occMap = new Map<string, number>()
 
   const appliedIndices = new Set<number>()
   const bottomEdits: ImageEdit[] = []
   const topEdits: ImageEdit[] = []
   let hasStructuralChanges = false
-  const outOps: ContentOp[] = []
+  let outOps: ContentOp[] = []
+  const clips = new ClipTracker()
+  const layerClips = new Map<ImageEdit, Rect | undefined>()
+
+  /**
+   * Phần ảnh gốc đang nhìn thấy (vùng cắt có sẵn trong PDF), chuyển sang vị trí mới.
+   * undefined khi ảnh gốc hiện trọn vẹn.
+   */
+  const carryOverCrop = (target: Matrix): Rect | undefined => {
+    const original = mapRect(UNIT_SQUARE, ctm)
+    if (!clips.current || containsRect(clips.current, original)) return undefined
+    const visible = intersectRects(clips.current, original)
+    const inverse = invertMatrix(ctm)
+    if (!visible || !inverse) return undefined
+    return mapRect(mapRect(visible, inverse), target)
+  }
+
+  /**
+   * Vẽ ảnh tại chỗ. Nếu vị trí mới nằm ngoài vùng cắt đang áp dụng thì tạm thoát vùng cắt rồi dựng lại
+   * nguyên trạng thái, nếu không ảnh sẽ biến mất khỏi file xuất.
+   */
+  const emitPlaced = (
+    M: Matrix,
+    invCtm: Matrix,
+    target: Matrix,
+    doOp: ContentOp,
+    userClip: Rect | undefined,
+  ) => {
+    const crop = carryOverCrop(target)
+    const clip = crop && userClip ? intersectRects(crop, userClip) || crop : crop || userClip
+    const visible = clip || mapRect(UNIT_SQUARE, target)
+    const escape =
+      clips.current !== null &&
+      clips.canEscape() &&
+      (crop !== undefined || !containsRect(clips.current, visible))
+    const placed: ContentOp[] = [
+      { operator: 'q', operands: [] },
+      // Vùng cắt tính theo trang, đổi về hệ toạ độ hiện tại vì đặt trước lệnh cm
+      ...(clip ? rectClipOps(mapRect(clip, invCtm)) : []),
+      { operator: 'cm', operands: M.map((value) => ({ type: 'number' as const, value })) },
+      doOp,
+      { operator: 'Q', operands: [] },
+    ]
+    // Không dùng push(...): danh sách lệnh dựng lại có thể rất dài
+    outOps = outOps.concat(escape ? clips.escape(placed) : placed)
+    hasStructuralChanges = true
+  }
 
   for (const op of ops) {
     const name = op.operator
+    if (!clips.observe(op, ctm)) continue
 
     if (name === 'q') {
       ctmStack.push([...ctm])
@@ -206,6 +259,11 @@ export function applyImageEdits(
 
       if (edit.layer) {
         hasStructuralChanges = true
+        const crop = carryOverCrop(edit.pageMatrix || [1, 0, 0, 1, 0, 0])
+        layerClips.set(
+          edit,
+          crop && edit.clip ? intersectRects(crop, edit.clip) || crop : crop || edit.clip,
+        )
         if (edit.layer === 'bottom') {
           bottomEdits.push(edit)
         } else if (edit.layer === 'top') {
@@ -252,47 +310,7 @@ export function applyImageEdits(
           continue
         }
 
-        hasStructuralChanges = true
-        outOps.push({ operator: 'q', operands: [] })
-
-        if (edit.clip) {
-          // clip is in PDF page coordinates.
-          // Since re W n is placed before cm, transform clip to current CTM coordinate system using CTM⁻¹.
-          const c1 = applyMatrix({ x: edit.clip.x, y: edit.clip.y }, invCtm)
-          const c2 = applyMatrix({ x: edit.clip.x + edit.clip.width, y: edit.clip.y }, invCtm)
-          const c3 = applyMatrix({ x: edit.clip.x + edit.clip.width, y: edit.clip.y + edit.clip.height }, invCtm)
-          const c4 = applyMatrix({ x: edit.clip.x, y: edit.clip.y + edit.clip.height }, invCtm)
-          const minX = Math.min(c1.x, c2.x, c3.x, c4.x)
-          const maxX = Math.max(c1.x, c2.x, c3.x, c4.x)
-          const minY = Math.min(c1.y, c2.y, c3.y, c4.y)
-          const maxY = Math.max(c1.y, c2.y, c3.y, c4.y)
-
-          outOps.push({
-            operator: 're',
-            operands: [
-              { type: 'number', value: minX },
-              { type: 'number', value: minY },
-              { type: 'number', value: maxX - minX },
-              { type: 'number', value: maxY - minY },
-            ],
-          })
-          outOps.push({ operator: 'W', operands: [] })
-          outOps.push({ operator: 'n', operands: [] })
-        }
-
-        outOps.push({
-          operator: 'cm',
-          operands: [
-            { type: 'number', value: M[0] },
-            { type: 'number', value: M[1] },
-            { type: 'number', value: M[2] },
-            { type: 'number', value: M[3] },
-            { type: 'number', value: M[4] },
-            { type: 'number', value: M[5] },
-          ],
-        })
-        outOps.push(doOp)
-        outOps.push({ operator: 'Q', operands: [] })
+        emitPlaced(M, invCtm, edit.targetMatrix, doOp, edit.clip)
         continue
       }
 
@@ -330,7 +348,7 @@ export function applyImageEdits(
         const sy = oldBbox.height === 0 ? 1 : edit.newBbox.height / oldBbox.height
         const tx = edit.newBbox.x - oldBbox.x * sx
         const ty = edit.newBbox.y - oldBbox.y * sy
-        const U: [number, number, number, number, number, number] = [sx, 0, 0, sy, tx, ty]
+        const U: Matrix = [sx, 0, 0, sy, tx, ty]
 
         const invCtm = invertMatrix(ctm)
         if (!invCtm) {
@@ -339,23 +357,8 @@ export function applyImageEdits(
         }
 
         // M = CTM × U × CTM⁻¹
-        const M = multMatrix(multMatrix(ctm, U), invCtm)
-
-        hasStructuralChanges = true
-        outOps.push({ operator: 'q', operands: [] })
-        outOps.push({
-          operator: 'cm',
-          operands: [
-            { type: 'number', value: M[0] },
-            { type: 'number', value: M[1] },
-            { type: 'number', value: M[2] },
-            { type: 'number', value: M[3] },
-            { type: 'number', value: M[4] },
-            { type: 'number', value: M[5] },
-          ],
-        })
-        outOps.push(doOp)
-        outOps.push({ operator: 'Q', operands: [] })
+        const target = multMatrix(ctm, U)
+        emitPlaced(multMatrix(target, invCtm), invCtm, target, doOp, undefined)
         continue
       }
 
@@ -375,23 +378,25 @@ export function applyImageEdits(
   const applied = appliedIndices.size
   const notFound = edits.length - applied
 
+  if (hasStructuralChanges) outOps = clips.close(outOps)
+
   let finalOps = outOps
   if (bottomEdits.length > 0 || topEdits.length > 0) {
     bottomEdits.sort((a, b) => edits.indexOf(a) - edits.indexOf(b))
     topEdits.sort((a, b) => edits.indexOf(a) - edits.indexOf(b))
     finalOps = []
     for (const edit of bottomEdits) {
-      finalOps.push(...makeLayerOps(edit))
+      finalOps.push(...makeLayerOps(edit, layerClips.get(edit)))
     }
     if (topEdits.length > 0) {
       finalOps.push({ operator: 'q', operands: [] })
-      finalOps.push(...outOps)
+      finalOps = finalOps.concat(outOps)
       finalOps.push({ operator: 'Q', operands: [] })
     } else {
-      finalOps.push(...outOps)
+      finalOps = finalOps.concat(outOps)
     }
     for (const edit of topEdits) {
-      finalOps.push(...makeLayerOps(edit))
+      finalOps.push(...makeLayerOps(edit, layerClips.get(edit)))
     }
   }
 

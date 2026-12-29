@@ -37,6 +37,7 @@ import {
   useToolbarLayout,
   ToolbarOverflowMenu,
   probePageImages,
+  promoteNestedImages,
   pdfToView,
   reorderAnnotations,
   type LayerAction,
@@ -416,10 +417,15 @@ function App() {
         handleFitWidth()
         return
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      const shortcut = e.key.toLowerCase()
+      const isRedo = shortcut === 'y' || (shortcut === 'z' && e.shiftKey)
+      if ((e.ctrlKey || e.metaKey) && (shortcut === 'z' || shortcut === 'y')) {
+        // Đang gõ chữ trong ô nhiều dòng thì để trình duyệt hoàn tác phần vừa gõ
+        if (e.target instanceof HTMLTextAreaElement) return
         e.preventDefault()
-        if (e.shiftKey) setHistoryIndex((i) => Math.min(history.length - 1, i + 1))
+        if (isRedo) setHistoryIndex((i) => Math.min(history.length - 1, i + 1))
         else setHistoryIndex((i) => Math.max(0, i - 1))
+        return
       }
       if (
         (e.ctrlKey || e.metaKey) &&
@@ -491,6 +497,8 @@ function App() {
 
         let imgRegions = cache.imageProbes.get(targetPage)
         if (!imgRegions) {
+          // Chạy sau probeTextStyles vì bước này viết lại nội dung trang trong bản dò
+          promoteNestedImages(cache.doc, pageIndex)
           const probed = probePageImages(cache.doc, pageIndex)
           imgRegions = probed.images.map((img) => {
             const [x0, y0, w, h] = [img.bbox.x, img.bbox.y, img.bbox.width, img.bbox.height]

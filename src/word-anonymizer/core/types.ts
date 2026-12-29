@@ -147,7 +147,29 @@ export interface KeywordMatchCounts {
   }
 }
 
+export type HistoryCategory =
+  | 'identity'
+  | EntityKind
+  | 'keyword'
+  | SensitiveKind
+  | 'deleted-text'
+  | 'metadata'
+  | 'date'
+
+export type HistoryMethod = 'replaced' | 'masked' | 'removed'
+
+/** Một dòng trong lịch sử ẩn danh. `original` là dữ liệu thật: chỉ dùng tại trình duyệt hoặc bản nội bộ. */
+export interface HistoryEntry {
+  seq: number
+  category: HistoryCategory
+  method: HistoryMethod
+  original: string
+  replacement: string
+  location: string
+}
+
 export interface AnonymizeReport {
+  history: HistoryEntry[]
   identities: KnownIdentity[]
   mapping: IdentityMapping
   modifiedParts: string[]
