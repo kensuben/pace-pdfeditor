@@ -466,12 +466,27 @@ export default function WordAnonymizerPage({
     const currentKeywords = [...keywordRules]
     let newlyAccepted = 0
 
+    // Tên tiếng Anh của bên/người đã có: thêm vào cùng mục để hai ngôn ngữ dùng chung một bí danh
+    const addAlias = (item: LabelSuggestion): boolean => {
+      const base = item.aliasOf?.toLowerCase()
+      const idx = base
+        ? currentEntities.findIndex(
+            (e) => e.kind === item.kind && e.values.some((v) => v.toLowerCase() === base)
+          )
+        : -1
+      if (idx === -1) return false
+      const target = currentEntities[idx]
+      currentEntities[idx] = { ...target, values: [...target.values, item.value] }
+      newlyAccepted++
+      return true
+    }
+
     for (const item of toAdd) {
       if (item.kind === 'organization') {
         const alreadyExists = currentEntities.some((e) =>
           e.values.some((v) => v.toLowerCase() === item.value.toLowerCase())
         )
-        if (!alreadyExists) {
+        if (!alreadyExists && !addAlias(item)) {
           const orgCount = currentEntities.filter((e) => e.kind === 'organization').length
           const label = `Pháp nhân ${String.fromCharCode(65 + orgCount)}`
           currentEntities.push({
@@ -486,7 +501,7 @@ export default function WordAnonymizerPage({
         const alreadyExists = currentEntities.some((e) =>
           e.values.some((v) => v.toLowerCase() === item.value.toLowerCase())
         )
-        if (!alreadyExists) {
+        if (!alreadyExists && !addAlias(item)) {
           const repCount = currentEntities.filter((e) => e.kind === 'representative').length
           const label = `Người đại diện ${repCount + 1}`
           currentEntities.push({
@@ -507,6 +522,8 @@ export default function WordAnonymizerPage({
             replace = '[Số giấy uỷ quyền]'
           } else if (item.hint === 'contractNo') {
             replace = '[Số hợp đồng]'
+          } else if (item.hint === 'bank') {
+            replace = '[Ngân hàng]'
           }
           currentKeywords.push({
             id: `kw-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1167,6 +1184,8 @@ export default function WordAnonymizerPage({
                           ? 'Chức vụ'
                           : sug.hint === 'authorization'
                           ? 'Số giấy uỷ quyền'
+                          : sug.hint === 'bank'
+                          ? 'Ngân hàng'
                           : 'Số hợp đồng'
                       const isDeletedOnly =
                         sug.sources.length === 1 && sug.sources[0] === 'deleted'

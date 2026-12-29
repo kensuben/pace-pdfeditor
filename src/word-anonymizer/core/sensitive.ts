@@ -20,6 +20,8 @@ const NATIONAL_ID_KEYWORDS = [
   'chung minh',
   'so dinh danh',
   'id card',
+  'id no',
+  'identity card',
 ]
 
 // TODO(verify): Mẫu MST: 10 chữ số hoặc 10 chữ số + '-' + 3 chữ số, có từ khoá trong phạm vi 40 ký tự phía trước.
@@ -28,6 +30,14 @@ const TAX_CODE_KEYWORDS = [
   'ma so thue',
   'ma so doanh nghiep',
   'tax code',
+  'vat code',
+  'vat no',
+  'vat number',
+  'tax id',
+  'tax no',
+  'tax number',
+  'tax identification number',
+  'enterprise code',
 ]
 
 // TODO(verify): Mẫu STK: 6-19 chữ số, có thể chia nhóm, có từ khoá trong phạm vi 40 ký tự phía trước.
@@ -37,19 +47,24 @@ const BANK_ACCOUNT_KEYWORDS = [
   'tai khoan so',
   'account no',
   'account number',
+  'bank account',
 ]
+
+// Số đứng NGAY SAU nhãn điện thoại (có thể kèm nhãn song ngữ) được che dù không đúng dạng số Việt Nam.
+const PHONE_LABEL_BEFORE_REGEX =
+  /(?:^|[^a-z0-9])(?:dien thoai|telephone|tel|phone|hotline|mobile|sdt|fax)(?:\s*[/(]\s*[a-z ]{2,20}\)?)?(?:\s*(?:so|no|number))?[\s:.-]*$/
 
 // TODO(verify): Pre-check nhanh cho địa chỉ: có chữ "địa chỉ"/"trụ sở"/"trú tại" hoặc nhãn cũ, có và không dấu
 const ADDRESS_PRECHECK_REGEX =
-  /(?:địa\s*chỉ|dia\s*chi|trụ\s*sở|tru\s*so|trú\s*tại|tru\s*tai|văn\s*phòng|van\s*phong|address)/iu
+  /(?:địa\s*chỉ|dia\s*chi|trụ\s*sở|tru\s*so|trú\s*tại|tru\s*tai|văn\s*phòng|van\s*phong|address|(?:head|registered)\s*office)/iu
 
 // TODO(verify): Nhãn mở đầu địa chỉ viết liền và có dấu hai chấm; "địa chỉ là" chỉ nhận khi đứng trước số hoặc từ định danh vị trí (Số, Tòa, Lô, Thôn, Ấp, Tầng, Phòng)
 const ADDRESS_LABEL_REGEX =
-  /(?<![\p{L}\p{N}])(?:(?:có\s+địa\s+chỉ\s+tại|co\s+dia\s+chi\s+tai|địa\s+chỉ\s+trụ\s+sở\s+tại|dia\s+chi\s+tru\s+so\s+tai|địa\s+chỉ\s+tại|dia\s+chi\s+tai|có\s+trụ\s+sở\s+tại|co\s+tru\s+so\s+tai|trụ\s+sở\s+chính\s+tại|tru\s+so\s+chinh\s+tai|trụ\s+sở\s+tại|tru\s+so\s+tai|thường\s+trú\s+tại|thuong\s+tru\s+tai|cư\s+trú\s+tại|cu\s+tru\s+tai)(?::\s*|\s+)|(?:địa\s+chỉ\s+là|dia\s+chi\s+la)(?::\s*|\s+)(?=\d|(?:Số|so|Tòa|toa|Lô|lo|Thôn|thon|Ấp|ap|Tầng|tang|Phòng|phong)(?![\p{L}\p{N}]))|(?:Địa\s*chỉ\s*trụ\s*sở|Dia\s*chi\s*tru\s*so|Địa\s*chỉ\s*liên\s*hệ|Dia\s*chi\s*lien\s*he|Địa\s*chỉ\s*giao\s*dịch|Dia\s*chi\s*giao\s*dich|Địa\s*chỉ\s*thường\s*trú|Dia\s*chi\s*thuong\s*tru|Địa\s*chỉ|Dia\s*chi|Trụ\s*sở\s*chính|Tru\s*so\s*chinh|Trụ\s*sở|Tru\s*so|Văn\s*phòng|Van\s*phong|Nơi\s*cư\s*trú|Noi\s*cu\s*tru|Address)\s*:\s*)/giu
+  /(?<![\p{L}\p{N}])(?:(?:có\s+địa\s+chỉ\s+tại|co\s+dia\s+chi\s+tai|địa\s+chỉ\s+trụ\s+sở\s+tại|dia\s+chi\s+tru\s+so\s+tai|địa\s+chỉ\s+tại|dia\s+chi\s+tai|có\s+trụ\s+sở\s+tại|co\s+tru\s+so\s+tai|trụ\s+sở\s+chính\s+tại|tru\s+so\s+chinh\s+tai|trụ\s+sở\s+tại|tru\s+so\s+tai|thường\s+trú\s+tại|thuong\s+tru\s+tai|cư\s+trú\s+tại|cu\s+tru\s+tai)(?::\s*|\s+)|(?:địa\s+chỉ\s+là|dia\s+chi\s+la)(?::\s*|\s+)(?=\d|(?:Số|so|Tòa|toa|Lô|lo|Thôn|thon|Ấp|ap|Tầng|tang|Phòng|phong)(?![\p{L}\p{N}]))|(?:Địa\s*chỉ\s*trụ\s*sở|Dia\s*chi\s*tru\s*so|Địa\s*chỉ\s*liên\s*hệ|Dia\s*chi\s*lien\s*he|Địa\s*chỉ\s*giao\s*dịch|Dia\s*chi\s*giao\s*dich|Địa\s*chỉ\s*thường\s*trú|Dia\s*chi\s*thuong\s*tru|Địa\s*chỉ|Dia\s*chi|Trụ\s*sở\s*chính|Tru\s*so\s*chinh|Trụ\s*sở|Tru\s*so|Văn\s*phòng|Van\s*phong|Nơi\s*cư\s*trú|Noi\s*cu\s*tru|Address|(?:Head|Registered)\s*office)(?:\s*\([^)\n]{1,30}\))?\s*:\s*)/giu
 
 // TODO(verify): Nhãn dừng địa chỉ: các nhãn trường thông tin tiếp theo trong hợp đồng/văn bản.
 const ADDRESS_STOP_LABEL_REGEX =
-  /(?<![\p{L}\p{N}])(?:Điện\s*thoại|Dien\s*thoai|ĐT|DT|Tel|Fax|Email|E-mail|Website|Người\s*đại\s*diện|Nguoi\s*dai\s*dien|Đại\s*diện|Dai\s*dien|Chức\s*vụ|Chuc\s*vu|Mã\s*số\s*thuế|Ma\s*so\s*thue|MST|Số\s*tài\s*khoản|So\s*tai\s*khoan|STK|CCCD|CMND)(?![\p{L}\p{N}])/iu
+  /(?<![\p{L}\p{N}])(?:Điện\s*thoại|Dien\s*thoai|ĐT|DT|Tel|Fax|Email|E-mail|Website|Người\s*đại\s*diện|Nguoi\s*dai\s*dien|Đại\s*diện|Dai\s*dien|Chức\s*vụ|Chuc\s*vu|Mã\s*số\s*thuế|Ma\s*so\s*thue|MST|Số\s*tài\s*khoản|So\s*tai\s*khoan|STK|CCCD|CMND)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?:Telephone|Phone|Represented\s*by|(?:Legal\s*)?Representative|Title|Position|(?:Tax|VAT)\s*(?:code|no\.?|number)|(?:Bank\s*)?Account\s*(?:name|no\.?|number)?)\s*:/iu
 
 // TODO(verify): Điểm dừng bổ sung cho dạng viết liền: các cụm phẩy + nhãn trường tiếp theo
 const INLINE_COMMA_STOP_REGEX =
@@ -96,12 +111,13 @@ function hasKeywordBefore(
 
   // Do not search across previous sentence or semicolon boundaries
   const lastSep = Math.max(
-    windowText.lastIndexOf('. '),
-    windowText.lastIndexOf('; '),
-    windowText.lastIndexOf('\n')
+    windowText.lastIndexOf('. ') + 2,
+    windowText.lastIndexOf('; ') + 2,
+    windowText.lastIndexOf('\n') + 1
   )
-  if (lastSep !== -1) {
-    windowText = windowText.slice(lastSep + 2)
+  // lastIndexOf = -1 cho giá trị 1 hoặc 0: khi đó không có dấu ngắt nào.
+  if (lastSep > 1 || windowText[0] === '\n') {
+    windowText = windowText.slice(lastSep)
   }
 
   const folded = foldSearchString(windowText)
@@ -326,7 +342,8 @@ export function findEmails(text: string): SensitiveMatch[] {
   return matches
 }
 
-export function findAddresses(text: string): SensitiveMatch[] {
+/** wholeLine: cả dòng là địa chỉ (đã biết từ nhãn), nên dấu chấm và chấm phẩy không kết thúc địa chỉ. */
+export function findAddresses(text: string, wholeLine = false): SensitiveMatch[] {
   const matches: SensitiveMatch[] = []
   if (!ADDRESS_PRECHECK_REGEX.test(text)) return matches
 
@@ -335,12 +352,12 @@ export function findAddresses(text: string): SensitiveMatch[] {
 
   while ((match = addressRegex.exec(text)) !== null) {
     const labelEnd = match.index + match[0].length
-    const maxSlice = text.slice(labelEnd, labelEnd + 200)
+    const maxSlice = text.slice(labelEnd, labelEnd + (wholeLine ? 500 : 200))
 
     let stopIndex = maxSlice.length
 
     // Check semicolon
-    const semiIdx = maxSlice.indexOf(';')
+    const semiIdx = wholeLine ? -1 : maxSlice.indexOf(';')
     if (semiIdx !== -1 && semiIdx < stopIndex) {
       stopIndex = semiIdx
     }
@@ -364,7 +381,7 @@ export function findAddresses(text: string): SensitiveMatch[] {
     }
 
     // Check inline dot stops (. followed by space and uppercase letter)
-    const dotMatch = INLINE_DOT_STOP_REGEX.exec(maxSlice)
+    const dotMatch = wholeLine ? null : INLINE_DOT_STOP_REGEX.exec(maxSlice)
     if (dotMatch && dotMatch.index < stopIndex) {
       stopIndex = dotMatch.index
     }
@@ -475,6 +492,13 @@ export function findNumbers(text: string): SensitiveMatch[] {
         start,
         end,
       })
+    } else if (
+      cleanDigits.length >= 7 &&
+      cleanDigits.length <= 15 &&
+      !/^\d{1,2}[.-]\d{1,2}[.-]\d{4}$/.test(raw) &&
+      PHONE_LABEL_BEFORE_REGEX.test(foldSearchString(text.slice(Math.max(0, start - 60), start)))
+    ) {
+      matches.push({ kind: 'phone', value: raw, normalized: cleanDigits, start, end })
     }
   }
 
@@ -509,7 +533,7 @@ export function findNumbers(text: string): SensitiveMatch[] {
   return selectedNumbers
 }
 
-export function findSensitive(text: string): SensitiveMatch[] {
+export function findSensitive(text: string, wholeLineAddress = false): SensitiveMatch[] {
   // 1. Email via linear index search (zero regex backtracking)
   const emails = text.includes('@') ? findEmails(text) : []
 
@@ -528,7 +552,7 @@ export function findSensitive(text: string): SensitiveMatch[] {
   }
 
   // 3. Addresses
-  const addresses = findAddresses(text)
+  const addresses = findAddresses(text, wholeLineAddress)
 
   // Merge specific matches and address matches without dropping either
   const all = [...specificMatches, ...addresses]

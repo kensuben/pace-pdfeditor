@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { recognizePage } from './pdf-editor/ocr'
 import { PDFDocument } from 'pdf-lib'
 import type { Annotation, DocumentInfo, PageImageRegion, TextRegion, TextStyle, Tool } from './types'
 import type { AccountInfo } from '@azure/msal-browser'
@@ -1016,11 +1017,7 @@ function App() {
       const pdfPage = await pdf.getPage(page), viewport = pdfPage.getViewport({scale:2})
       const canvas = document.createElement('canvas'); canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height)
       await pdfPage.render({canvas,viewport}).promise
-      const { createWorker } = await import('tesseract.js')
-      const worker = await createWorker(['vie','eng'], undefined, { logger:(m)=>{if(m.status==='recognizing text')setOcrProgress(Math.round(m.progress*100))} })
-      const result = await worker.recognize(canvas, {}, { tsv:true })
-      await worker.terminate()
-      const tsv = result.data.tsv || ''
+      const tsv = await recognizePage(canvas, setOcrProgress)
       const words = parseOcrTsv(tsv, page, canvas.width, canvas.height)
       const regions = groupOcrWordsIntoLines(words, page)
       setTextRegions((current)=>({...current,[page]:[...(current[page]||[]).filter((x)=>x.source!=='ocr'),...regions]}))

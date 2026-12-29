@@ -1,5 +1,6 @@
 import { OOXML_NAMESPACES } from './constants'
 import { createParagraphLocator, HistoryRecorder, isFallbackCopy, sensitiveMethod } from './history'
+import { findSensitiveInParagraph } from './fieldLabels'
 import { findSensitive, maskAddress, maskSensitive } from './sensitive'
 import {
   AnonymizeOptions,
@@ -595,7 +596,11 @@ function applySpansToNodeRanges(
 }
 
 /** Tính các đoạn cần thay, không chồng lấn, sắp theo vị trí. Thứ tự ưu tiên: thực thể, từ khoá, số/email, địa chỉ. */
-function computeReplacementSpans(streamText: string, opts: ReplaceTextOptions): ReplacementSpan[] {
+function computeReplacementSpans(
+  streamText: string,
+  opts: ReplaceTextOptions,
+  p?: Element
+): ReplacementSpan[] {
   if (!streamText) return []
   const customEntities = opts.customEntities || []
   const maskKinds = opts.maskKinds || {}
@@ -625,7 +630,7 @@ function computeReplacementSpans(streamText: string, opts: ReplaceTextOptions): 
   }
 
   // Step (c): Detect sensitive data (email, phone, CCCD, MST, STK) outside entity and keyword ranges
-  const allSensitive = findSensitive(streamText)
+  const allSensitive = p ? findSensitiveInParagraph(streamText, p) : findSensitive(streamText)
   const specificMatches = allSensitive.filter((s) => s.kind !== 'address')
   const specificSpans: ReplacementSpan[] = []
 
@@ -707,13 +712,14 @@ function replaceParagraphStream(
   opts: ReplaceTextOptions,
   stats: AnonymizeReplacements,
   targetFilter?: (range: StreamNodeRange) => boolean,
-  record?: HistoryRecorder
+  record?: HistoryRecorder,
+  p?: Element
 ): boolean {
   const { streamText, nodeRanges } = stream
   if (streamText.length === 0 || nodeRanges.length === 0) return false
   if (targetFilter && !nodeRanges.some(targetFilter)) return false
 
-  return applyAndRecord(stream, computeReplacementSpans(streamText, opts), stats, targetFilter, record)
+  return applyAndRecord(stream, computeReplacementSpans(streamText, opts, p), stats, targetFilter, record)
 }
 
 function applyAndRecord(
@@ -807,7 +813,7 @@ export function replaceParagraphText(
   // 1. Regular text stream (w:t) with virtual separators
   const bodyStream = buildParagraphStream(p, 'body')
   if (bodyStream.streamText.length > 0) {
-    if (replaceParagraphStream(bodyStream, opts, stats, (range) => !range.isDelText, record)) {
+    if (replaceParagraphStream(bodyStream, opts, stats, (range) => !range.isDelText, record, p)) {
       paragraphModified = true
     }
   }
@@ -821,7 +827,7 @@ export function replaceParagraphText(
       const origStream = buildParagraphStream(p, 'original')
       if (origStream.streamText.length > 0) {
         // Apply replacements ONLY to w:delText nodes
-        if (replaceParagraphStream(origStream, opts, stats, (range) => range.isDelText, record)) {
+        if (replaceParagraphStream(origStream, opts, stats, (range) => range.isDelText, record, p)) {
           paragraphModified = true
         }
       }
