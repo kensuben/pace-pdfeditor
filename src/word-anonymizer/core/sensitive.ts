@@ -342,7 +342,8 @@ export function findEmails(text: string): SensitiveMatch[] {
   return matches
 }
 
-export function findAddresses(text: string): SensitiveMatch[] {
+/** wholeLine: cả dòng là địa chỉ (đã biết từ nhãn), nên dấu chấm và chấm phẩy không kết thúc địa chỉ. */
+export function findAddresses(text: string, wholeLine = false): SensitiveMatch[] {
   const matches: SensitiveMatch[] = []
   if (!ADDRESS_PRECHECK_REGEX.test(text)) return matches
 
@@ -351,12 +352,12 @@ export function findAddresses(text: string): SensitiveMatch[] {
 
   while ((match = addressRegex.exec(text)) !== null) {
     const labelEnd = match.index + match[0].length
-    const maxSlice = text.slice(labelEnd, labelEnd + 200)
+    const maxSlice = text.slice(labelEnd, labelEnd + (wholeLine ? 500 : 200))
 
     let stopIndex = maxSlice.length
 
     // Check semicolon
-    const semiIdx = maxSlice.indexOf(';')
+    const semiIdx = wholeLine ? -1 : maxSlice.indexOf(';')
     if (semiIdx !== -1 && semiIdx < stopIndex) {
       stopIndex = semiIdx
     }
@@ -380,7 +381,7 @@ export function findAddresses(text: string): SensitiveMatch[] {
     }
 
     // Check inline dot stops (. followed by space and uppercase letter)
-    const dotMatch = INLINE_DOT_STOP_REGEX.exec(maxSlice)
+    const dotMatch = wholeLine ? null : INLINE_DOT_STOP_REGEX.exec(maxSlice)
     if (dotMatch && dotMatch.index < stopIndex) {
       stopIndex = dotMatch.index
     }
@@ -532,7 +533,7 @@ export function findNumbers(text: string): SensitiveMatch[] {
   return selectedNumbers
 }
 
-export function findSensitive(text: string): SensitiveMatch[] {
+export function findSensitive(text: string, wholeLineAddress = false): SensitiveMatch[] {
   // 1. Email via linear index search (zero regex backtracking)
   const emails = text.includes('@') ? findEmails(text) : []
 
@@ -551,7 +552,7 @@ export function findSensitive(text: string): SensitiveMatch[] {
   }
 
   // 3. Addresses
-  const addresses = findAddresses(text)
+  const addresses = findAddresses(text, wholeLineAddress)
 
   // Merge specific matches and address matches without dropping either
   const all = [...specificMatches, ...addresses]

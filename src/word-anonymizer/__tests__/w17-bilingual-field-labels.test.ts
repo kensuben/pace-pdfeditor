@@ -216,4 +216,64 @@ describe('W-17: nhãn song ngữ và nhãn ở ô bên trái', () => {
       { hint: 'party', value: 'MH2', aliasOf: 'CÔNG TY TNHH MẪU HAI' },
     ])
   })
+
+  it('nhãn VPGD, số điện thoại (084), địa chỉ trong bảng không có dấu hai chấm', async () => {
+    const out = await run(
+      tabs('Địa chỉ:', 'Số 1 Đường Giả, Hà Nội') +
+        tabs('VPGD:', 'Tầng 1, 00-00 Đường Giả, Phường Mẫu, Hà Nội') +
+        tabs('Địa chỉ xuất hóa đơn', 'Số 2 Đường Giả, Hà Nội') +
+        tabs('Điện thoại:', '(084) 00 0000 0000') +
+        table(
+          row(['Địa chỉ'], ['Lầu 7, VP số 00, tòa nhà Mẫu Plaza, 00A, Đường Giả, TP.HCM']),
+          row(['Address'], ['F. 7, R. 7.00, Mau Bldg. No. 5, St. Fake Street, HCMC']),
+          row(['Văn phòng đại diện'], ['Toà nhà Mẫu. Tầng 3, Hà Nội']),
+          row(['Mã số thuế/Tax code'], ['0300000042'])
+        )
+    )
+    expect(out).toEqual([
+      'Địa chỉ:', '****, Hà Nội',
+      'VPGD:', '****, ****, ****, Hà Nội',
+      'Địa chỉ xuất hóa đơn', '****, Hà Nội',
+      'Điện thoại:', '08*********00',
+      'Địa chỉ', '****, ****, ****, ****, ****, TP.HCM',
+      'Address', '****, ****, ****, ****, HCMC',
+      'Văn phòng đại diện', '****, Hà Nội',
+      'Mã số thuế/Tax code', '*******042',
+    ])
+  })
+
+  it('bên gọi theo vai trò: "Bên sử dụng dịch vụ" / "The Customer", nhãn hai hàng', async () => {
+    const out = await suggest(
+      table(
+        row(['Bên sử dụng dịch vụ'], ['VPĐD MẪU THỬ INTERNATIONAL GMBH TẠI TP.HCM']),
+        row(['The Customer'], ['THE REPRESENTATIVE OFFICE OF MAU THU INTERNATIONAL GMBH']),
+        row(['Người đại diện'], ['Bà Người Thử Một']),
+        row(['Representative'], ['Ms.']),
+        row(['Chức vụ'], ['Trưởng Đại diện']),
+        row(['Position'], ['Chief Representative'])
+      ) + tabs('Bên cung cấp dịch vụ:', 'CÔNG TY TNHH MẪU HAI')
+    )
+    expect(out).toEqual([
+      { hint: 'party', value: 'CÔNG TY TNHH MẪU HAI' },
+      { hint: 'party', value: 'VPĐD MẪU THỬ INTERNATIONAL GMBH TẠI TP.HCM' },
+      {
+        hint: 'party',
+        value: 'THE REPRESENTATIVE OFFICE OF MAU THU INTERNATIONAL GMBH',
+        aliasOf: 'VPĐD MẪU THỬ INTERNATIONAL GMBH TẠI TP.HCM',
+      },
+      { hint: 'representative', value: 'Người Thử Một' },
+      { hint: 'position', value: 'Trưởng Đại diện' },
+      { hint: 'position', value: 'Chief Representative' },
+    ])
+  })
+
+  it('câu văn mở đầu bằng vai trò hoặc "văn phòng" không bị che, không thành gợi ý', async () => {
+    const body =
+      para('Khách hàng thanh toán theo tiến độ, đúng hạn') +
+      para('Văn phòng đại diện hỗ trợ học viên, giảng viên') +
+      table(row(['Khách hàng'], ['Số lượng'], ['Địa chỉ']))
+    const before = [...body.matchAll(/<w:t [^>]*>([^<]*)/g)].map((m) => m[1])
+    expect(await run(body)).toEqual(before)
+    expect(await suggest(para('Khách hàng thanh toán theo tiến độ, đúng hạn'))).toEqual([])
+  })
 })

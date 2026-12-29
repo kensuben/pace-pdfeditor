@@ -18,11 +18,12 @@ export type FieldKind =
   | 'bank'
 
 const ROLE =
-  '(?:[a-d]|mua|ban|thue|cho thue|giao|nhan|cung cap|su dung)'
+  '(?:[a-d]|(?:mua|ban|thue|cho thue|giao|nhan|cung cap|su dung)(?: (?:dich vu|hang(?: hoa)?|san pham|thau|khoan))?)'
 
 // So trên chuỗi đã bỏ dấu, chữ thường, một khoảng trắng.
 const FIELD_PATTERNS: [FieldKind, RegExp][] = [
-  ['party', new RegExp(`^(?:ben ${ROLE}|party [a-d])$`)],
+  ['email', /^e ?mail(?: address)?$/],
+  ['party', new RegExp(`^(?:ben ${ROLE}|party [a-d]|(?:the )?(?:customer|client|supplier|(?:service )?provider|seller|buyer|vendor|contractor)|khach hang|nha cung cap(?: dich vu)?|nha thau)$`)],
   [
     'representative',
     /^(?:(?:nguoi )?dai dien(?: theo phap luat| boi)?|(?:legally )?represented by|(?:legal |authori[sz]ed )?representative)$/,
@@ -43,10 +44,9 @@ const FIELD_PATTERNS: [FieldKind, RegExp][] = [
   ],
   [
     'address',
-    /^(?:dia chi(?: tru so(?: chinh)?| lien he| giao dich| thuong tru)?|tru so(?: chinh)?|noi cu tru|(?:registered |head office )?address|(?:head|registered) office)$/,
+/^(?:dia chi(?: [a-z]+){0,4}|tru so(?: chinh)?|vp|vpgd|vpdd|van phong(?: giao dich| dai dien| chinh)?|noi cu tru|noi o(?: hien tai)?|cho o(?: hien tai)?|ho khau(?: thuong tru)?|(?:[a-z]+ ){0,2}address|(?:head|registered|main|transaction|representative|branch) office)$/,
   ],
   ['phone', /^(?:(?:so )?dien thoai|dt|sdt|tel|telephone|phone(?: no| number)?|hotline|mobile|fax)$/],
-  ['email', /^e ?mail$/],
 ]
 
 /** Nhãn đại diện đặt trước giá trị để dùng lại bộ nhận diện theo ngữ cảnh sẵn có. */
@@ -138,27 +138,58 @@ export function cellLabelOfParagraph(p: Element): FieldLabel | null {
   return null
 }
 
-/** Như findSensitive, có thêm ngữ cảnh nhãn từ ô bên trái. */
+const overlaps = (a: SensitiveMatch, b: SensitiveMatch) => a.start < b.end && b.start < a.end
+
+/**
+ * Nhận diện một giá trị khi đã biết nhãn của nó; vị trí trả về tính theo `value`.
+ * wholeLine chỉ đúng với ô bảng; ở đoạn thường, sau địa chỉ có thể còn câu khác.
+ */
+function findLabelled(
+  kind: FieldKind,
+  value: string,
+  wholeLine: boolean
+): SensitiveMatch[] | null {
+  const prefix = CONTEXT_PREFIX[kind]
+  if (!prefix || !/[\p{L}\p{N}]/u.test(value) || hasOwnLabel(value)) return null
+  return findSensitive(prefix + value, wholeLine)
+    .map((m) => ({ ...m, start: m.start - prefix.length, end: m.end - prefix.length }))
+    .filter((m) => m.start >= 0)
+}
+
+/** Dòng dạng "Nhãn: giá trị" hoặc "Nhãn ⇥ giá trị" với nhãn mà findSensitive không tự biết (VPGD…). */
+function findByOwnLabel(line: string): SensitiveMatch[] {
+  const m = /^([^:\t]{1,100})[:\t][\s:]*/.exec(line)
+  const label = m && parseFieldLabel(m[1])
+  if (!label) return []
+  const start = m[0].length
+  const value = line.slice(start).split('\t')[0]
+  return (findLabelled(label.kind, value, false) ?? []).map((x) => ({
+    ...x,
+    start: x.start + start,
+    end: x.end + start,
+  }))
+}
+
+/** Như findSensitive, có thêm ngữ cảnh nhãn từ ô bên trái hoặc nhãn đầu dòng. */
 export function findSensitiveInParagraph(text: string, p: Element): SensitiveMatch[] {
   if (!text.trim()) return []
   const base = findSensitive(text)
   const label = cellLabelOfParagraph(p)
-  const prefix = label && CONTEXT_PREFIX[label.kind]
-  if (!prefix) return base
 
   const result: SensitiveMatch[] = []
   let offset = 0
   for (const line of text.split('\n')) {
     const end = offset + line.length
-    if (/[\p{L}\p{N}]/u.test(line) && !hasOwnLabel(line)) {
-      for (const m of findSensitive(prefix + line)) {
-        const start = m.start - prefix.length + offset
-        if (start >= offset) result.push({ ...m, start, end: m.end - prefix.length + offset })
-      }
-    } else {
-      result.push(...base.filter((m) => m.start >= offset && m.end <= end))
-    }
+    const labelled = (label && findLabelled(label.kind, line, true)) ?? findByOwnLabel(line)
+    const shifted = labelled.map((m) => ({ ...m, start: m.start + offset, end: m.end + offset }))
+    // Kết quả theo nhãn chính xác hơn nên được ưu tiên khi trùng vị trí
+    result.push(
+      ...shifted,
+      ...base.filter(
+        (m) => m.start >= offset && m.end <= end && !shifted.some((x) => overlaps(m, x))
+      )
+    )
     offset = end + 1
   }
-  return result
+  return result.sort((a, b) => a.start - b.start)
 }

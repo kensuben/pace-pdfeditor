@@ -45,14 +45,18 @@ const CONTRACT_REGEX =
 const LABEL_START = String.raw`(?:^|[\t\r\n])\s*(?:(?:\d+|[a-zA-Z]|[ivxIVX]+)[.)–—:-]\s*)*`
 const LABEL_END =
   String.raw`(?:\s*\([^)]*\))?(?:[ ]*\/[ ]*[^:\t\r\n]{1,40}?)?(?:\s*:\s*|\t\s*)` +
-  String.raw`(?!\s*(?:party\s+[a-d]|represented\s+by|title|position|account\s+name|bank)\s*[:\t\r\n])([^\t\r\n]+)`
+  String.raw`(?!\s*(?:party\s+[a-d]|the\s+customer|represented\s+by|title|position|account\s+name|bank)\s*[:\t\r\n])([^\t\r\n]+)`
 
 function labelRegex(labels: string, start = LABEL_START): RegExp {
   return new RegExp(`${start}(?:${labels})${LABEL_END}`, 'gi')
 }
 
+// Bên gọi bằng danh từ chung; chỉ nhận khi giá trị trông như tên tổ chức
+const ROLE_NOUN = String.raw`(?:the\s+)?(?:customer|client|supplier|(?:service\s+)?provider|seller|buyer|vendor|contractor)|(?:khách|khach)\s+(?:hàng|hang)|(?:nhà|nha)\s+(?:cung\s+(?:cấp|cap)(?:\s+(?:dịch|dich)\s+(?:vụ|vu))?|(?:thầu|thau))`
+const ROLE_NOUN_LABEL_REGEX = new RegExp(String.raw`^\s*(?:(?:\d+|[a-zA-Z]|[ivxIVX]+)[.)–—:-]\s*)*(?:${ROLE_NOUN})`, 'i')
+
 const PARTY_REGEX = labelRegex(
-  String.raw`(?:bên|ben)\s+(?:[a-d]|mua|bán|ban|thuê|thue|cho\s+thuê|cho\s+thue|giao|nhận|nhan|cung\s+cấp|cung\s+cap|sử\s+dụng|su\s+dung)|party\s+[a-d]`
+  String.raw`(?:bên|ben)\s+(?:[a-d]|mua|bán|ban|thuê|thue|cho\s+thuê|cho\s+thue|giao|nhận|nhan|cung\s+cấp|cung\s+cap|sử\s+dụng|su\s+dung)(?:\s+(?:dịch\s+vụ|dich\s+vu|hàng(?:\s+hóa|\s+hoá)?|hang(?:\s+hoa)?|sản\s+phẩm|san\s+pham|thầu|thau|khoán|khoan))?|party\s+[a-d]|${ROLE_NOUN}`
 )
 
 const REP_REGEX = labelRegex(
@@ -74,10 +78,10 @@ const BANK_REGEX = labelRegex(
 )
 
 const ENGLISH_LABEL_REGEX =
-  /^\s*(?:(?:\d+|[a-z]|[ivx]+)[.)–—:-]\s*)*(?:party|legal|represent|authori|account|beneficiary)/i
+  /^\s*(?:(?:\d+|[a-z]|[ivx]+)[.)–—:-]\s*)*(?:party|(?:the\s+)?(?:customer|client|supplier|service|provider|seller|buyer|vendor|contractor)|legal|represent|authori|account|beneficiary)/i
 
 const ENGLISH_ORG_REGEX =
-  /(?<![\p{L}\p{N}])(?:co\.?,?\s*ltd|ltd|limited|company|corporation|corp|inc|jsc|llc|group|school|institute|academy|university|cent(?:er|re)|bank|foundation)(?![\p{L}\p{N}])/iu
+  /(?<![\p{L}\p{N}])(?:co\.?,?\s*ltd|ltd|limited|company|corporation|corp|inc|jsc|llc|group|school|institute|academy|university|cent(?:er|re)|bank|foundation|gmbh|plc|pte|office|vpđd)(?![\p{L}\p{N}])/iu
 
 const TITLE_WORD = String.raw`(?:ông|ong|bà|ba|mrs|mr|ms)\.?`
 const TITLE_PREFIX_REGEX = new RegExp(
@@ -356,6 +360,7 @@ export function suggestFromLabels(paragraphs: SuggestParagraph[]): LabelSuggesti
         const trimmed = cleanValue(rawVal)
         const afterOrgCut = cutOrgPrefix(trimmed)
         const cleaned = cleanValue(afterOrgCut)
+        if (ROLE_NOUN_LABEL_REGEX.test(partyMatch[0]) && !looksLikeOrganization(cleaned)) continue
         if (isValidValue(cleaned) && !isLabelName(cleaned) && !isLabelPrefix(cleaned)) {
           const groupOffset = partyMatch[0].lastIndexOf(partyMatch[1])
           const groupStart = partyMatch.index + (groupOffset >= 0 ? groupOffset : 0)
