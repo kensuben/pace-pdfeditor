@@ -18,6 +18,7 @@ import {
   Building2,
   Plus,
   EyeOff,
+  History,
   Sparkles,
 } from 'lucide-react'
 import type { ApiUser } from '../api'
@@ -33,6 +34,8 @@ import {
   inspectDeletedText,
   maskSensitive,
   AnonymizerError,
+  buildHistoryXlsx,
+  HISTORY_CATEGORY_LABELS,
   type InspectionReport,
   type IdentityMapping,
   type AnonymizeOptions,
@@ -90,12 +93,23 @@ const SENSITIVE_KIND_LABELS: { kind: SensitiveKind; label: string }[] = [
   { kind: 'address', label: 'Địa chỉ' },
 ]
 
+const HISTORY_PAGE_SIZE = 50
+
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 function FixedReminderCallout() {
   return (
     <div className="fixed-reminder-callout">
       <Info size={18} />
       <span>
-        Kiểm tra lại nội dung trước khi upload — công cụ chỉ thay các tên bạn khai báo và thông tin nhạy cảm nhận diện được theo mẫu; chữ đã xoá trong Track Changes không được xử lý.{' '}
+        Kiểm tra lại nội dung trước khi upload — công cụ chỉ thay các tên bạn khai báo và thông tin nhạy cảm nhận diện được theo mẫu; chữ nằm trong ảnh không được xử lý.{' '}
         <a href="/huong-dan/#word" target="_blank" rel="noopener" className="reminder-help-link">Xem hướng dẫn</a>
       </span>
     </div>
@@ -150,6 +164,9 @@ export default function WordAnonymizerPage({
   const [keepOriginalName, setKeepOriginalName] = useState(false)
   const [exportMappingJson, setExportMappingJson] = useState(false)
   const [acknowledgeRisk, setAcknowledgeRisk] = useState(false)
+  const [historyWithOriginal, setHistoryWithOriginal] = useState(true)
+  const [attachHistory, setAttachHistory] = useState(false)
+  const [historyVisible, setHistoryVisible] = useState(HISTORY_PAGE_SIZE)
   const [configChangedAfterRun, setConfigChangedAfterRun] = useState(false)
 
   const resetStaleResults = () => {
@@ -283,6 +300,8 @@ export default function WordAnonymizerPage({
     setDismissedSuggestions(false)
     setSuggestionStats({ total: 0, accepted: 0 })
     setAnonymizeResult(null)
+    setHistoryWithOriginal(true)
+    setAttachHistory(false)
     setResidualReport(null)
     setErrorMessage(null)
     setAcknowledgeRisk(false)
@@ -686,6 +705,7 @@ export default function WordAnonymizerPage({
       })
 
       setAnonymizeResult(result)
+      setHistoryVisible(HISTORY_PAGE_SIZE)
       setResidualReport(residuals)
 
       if (downloadBlobUrl) {
@@ -756,6 +776,27 @@ export default function WordAnonymizerPage({
     return 'document_anonymized.docx'
   }
 
+  const history = anonymizeResult?.report.history ?? []
+
+  const handleDownloadHistory = async () => {
+    try {
+      const xlsx = await buildHistoryXlsx(history, {
+        includeOriginal: historyWithOriginal,
+        sourceName: fileBaseTitle,
+      })
+      downloadBlob(
+        xlsx,
+        historyWithOriginal ? 'lich-su-an-danh_NOI-BO.xlsx' : 'lich-su-an-danh_khong-noi-dung-goc.xlsx'
+      )
+      log('word_anonymizer.history_downloaded', 'Tải danh sách lịch sử ẩn danh', {
+        entryCount: history.length,
+        includesOriginal: historyWithOriginal,
+      })
+    } catch {
+      setErrorMessage('Không tạo được danh sách lịch sử ẩn danh. Hãy bấm "Ẩn danh tài liệu" rồi thử lại.')
+    }
+  }
+
   const handleDownloadMappingJson = () => {
     const mappingExport = {
       identities: mapping,
@@ -771,13 +812,7 @@ export default function WordAnonymizerPage({
         }, {}),
     }
     const jsonText = JSON.stringify(mappingExport, null, 2)
-    const jsonBlob = new Blob([jsonText], { type: 'application/json' })
-    const jsonUrl = URL.createObjectURL(jsonBlob)
-    const downloadLink = document.createElement('a')
-    downloadLink.href = jsonUrl
-    downloadLink.download = 'mapping.json'
-    downloadLink.click()
-    URL.revokeObjectURL(jsonUrl)
+    downloadBlob(new Blob([jsonText], { type: 'application/json' }), 'mapping.json')
   }
 
   // 1. Mandatory login screen
@@ -1725,6 +1760,84 @@ export default function WordAnonymizerPage({
               </div>
             )}
 
+            {/* Anonymization history */}
+            {anonymizeResult && history.length > 0 && (
+              <div className="word-card">
+                <div className="word-card-header">
+                  <div className="word-card-title">
+                    <History size={18} />
+                    <span>Lịch sử ẩn danh ({history.length} mục)</span>
+                  </div>
+                </div>
+                <div className="word-table-wrapper history-table-wrapper">
+                  <table className="word-table history-table">
+                    <thead>
+                      <tr>
+                        <th>STT</th>
+                        <th>Loại thông tin</th>
+                        <th>Nội dung gốc</th>
+                        <th>Sau ẩn danh</th>
+                        <th>Vị trí</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history.slice(0, historyVisible).map((entry) => (
+                        <tr key={entry.seq}>
+                          <td>{entry.seq}</td>
+                          <td>{HISTORY_CATEGORY_LABELS[entry.category]}</td>
+                          <td>{entry.original || '—'}</td>
+                          <td>{entry.replacement || '(đã xoá)'}</td>
+                          <td>{entry.location}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {history.length > historyVisible && (
+                  <button
+                    className="secondary history-more"
+                    onClick={() => setHistoryVisible((n) => n + HISTORY_PAGE_SIZE)}
+                  >
+                    Xem thêm {Math.min(HISTORY_PAGE_SIZE, history.length - historyVisible)} mục
+                  </button>
+                )}
+
+                <div className="word-select-row">
+                  <label htmlFor="history-version-select">
+                    <b>Danh sách tải về (Excel):</b>
+                  </label>
+                  <select
+                    id="history-version-select"
+                    value={historyWithOriginal ? 'internal' : 'shareable'}
+                    onChange={(e) => setHistoryWithOriginal(e.target.value === 'internal')}
+                  >
+                    <option value="internal">Bản nội bộ, có nội dung gốc</option>
+                    <option value="shareable">Bản không có nội dung gốc</option>
+                  </select>
+                  <button className="secondary" onClick={handleDownloadHistory}>
+                    <Download size={14} /> Tải danh sách
+                  </button>
+                </div>
+                {historyWithOriginal && (
+                  <div className="word-alert warning">
+                    <AlertTriangle size={16} />
+                    <span>Bản nội bộ chứa dữ liệu thật: không tải lên công cụ AI, không gửi ra ngoài.</span>
+                  </div>
+                )}
+                <label className="word-option-item">
+                  <input
+                    type="checkbox"
+                    checked={attachHistory}
+                    onChange={(e) => setAttachHistory(e.target.checked)}
+                  />
+                  <div className="word-option-label">
+                    <b>Tải kèm danh sách này khi tải tài liệu</b>
+                    <small>Trình duyệt có thể hỏi xin phép tải nhiều file, hãy chọn Cho phép</small>
+                  </div>
+                </label>
+              </div>
+            )}
+
             {/* Residual Report */}
             {residualReport && (
               <div className="word-card">
@@ -1923,6 +2036,9 @@ export default function WordAnonymizerPage({
                     <a
                       href={downloadBlobUrl}
                       download={getDownloadDocTitle()}
+                      onClick={() => {
+                        if (attachHistory) void handleDownloadHistory()
+                      }}
                       className="primary large"
                       style={{ textDecoration: 'none' }}
                     >

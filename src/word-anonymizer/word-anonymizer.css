@@ -956,3 +956,33 @@
   white-space: nowrap;
 }
 
+
+/* Lịch sử ẩn danh */
+.history-table-wrapper {
+  max-height: 420px;
+  overflow: auto;
+}
+
+.history-table {
+  min-width: 720px;
+}
+
+.history-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.history-table td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.history-more {
+  align-self: flex-start;
+}
+
+/* styles.css ẩn mọi nút .secondary dưới 800px (dành cho thanh PDF); trang này cần giữ các nút đó */
+.word-anonymizer-container .secondary {
+  display: inline-flex;
+}

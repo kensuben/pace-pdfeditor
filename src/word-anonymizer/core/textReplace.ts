@@ -1,10 +1,13 @@
 import { OOXML_NAMESPACES } from './constants'
+import { createParagraphLocator, HistoryRecorder, isFallbackCopy, sensitiveMethod } from './history'
 import { findSensitive, maskAddress, maskSensitive } from './sensitive'
 import {
   AnonymizeOptions,
   AnonymizeReplacements,
   CustomEntity,
   DeletedTextMode,
+  EntityKind,
+  HistoryEntry,
   KeywordRule,
   SensitiveKind,
 } from './types'
@@ -13,8 +16,9 @@ export interface ReplacementSpan {
   start: number
   end: number
   replacementText: string
-  type: 'entity' | 'sensitive' | 'keyword'
+  type: 'entity' | 'sensitive' | 'keyword' | 'identity'
   kind?: SensitiveKind
+  entityKind?: EntityKind
   ruleId?: string
   matchedText?: string
 }
@@ -134,6 +138,7 @@ export function findEntityMatches(
             end: matchEnd,
             replacementText: entity.label,
             type: 'entity',
+            entityKind: entity.kind,
           })
         }
 
@@ -282,177 +287,78 @@ export function replaceKeywordsInString(
   return { text: result, count: matches.length }
 }
 
+export interface ReplaceTextOptions {
+  customEntities?: CustomEntity[]
+  maskKinds?: Partial<Record<SensitiveKind, boolean>>
+  keepValues?: string[]
+  keywordRules?: KeywordRule[]
+}
+
+function recordSpan(record: HistoryRecorder | undefined, span: ReplacementSpan, original: string) {
+  if (!record || !original.trim() || original === span.replacementText) return
+  record({
+    category:
+      span.type === 'entity'
+        ? span.entityKind || 'organization'
+        : span.type === 'sensitive'
+        ? span.kind || 'keyword'
+        : span.type,
+    method: sensitiveMethod(span.kind),
+    original,
+    replacement: span.replacementText,
+  })
+}
+
+/** Thay chữ trên một danh sách node nối liền nhau (không có ký tự ngăn cách giữa các node). */
 export function replaceNodeListText(
   nodes: Element[],
-  opts: {
-    customEntities?: CustomEntity[]
-    maskKinds?: Partial<Record<SensitiveKind, boolean>>
-    keepValues?: string[]
-    keywordRules?: KeywordRule[]
-  },
-  stats: AnonymizeReplacements
+  opts: ReplaceTextOptions,
+  stats: AnonymizeReplacements,
+  record?: HistoryRecorder
 ): boolean {
-  if (nodes.length === 0) return false
-
-  const customEntities = opts.customEntities || []
-  const maskKinds = opts.maskKinds || {}
-  const keepValues = opts.keepValues || []
-  const keywordRules = opts.keywordRules || []
-
-  // NFD safety (Requirement 3):
-  // Normalize each node to NFC and write it back so paragraph text and nodes share exact same NFC string.
   let streamText = ''
-  const nodeRanges: { node: Element; start: number; end: number; originalText: string }[] = []
-
+  const nodeRanges: StreamNodeRange[] = []
   for (const node of nodes) {
     const raw = node.textContent || ''
     const nfc = raw.normalize('NFC')
-    if (raw !== nfc) {
-      node.textContent = nfc
-    }
+    if (raw !== nfc) node.textContent = nfc
     const start = streamText.length
     streamText += nfc
-    const end = streamText.length
-    nodeRanges.push({ node, start, end, originalText: nfc })
-  }
-
-  if (streamText.length === 0) return false
-
-  // Step (a): Entity matches
-  const entitySpans = findEntityMatches(streamText, customEntities)
-  const occupiedRanges: { start: number; end: number }[] = entitySpans.map((s) => ({
-    start: s.start,
-    end: s.end,
-  }))
-
-  // Step (b): Keyword matches (outside entity ranges)
-  const rawKeywordSpans = findKeywordMatches(streamText, keywordRules)
-  const keywordSpans: ReplacementSpan[] = []
-  for (const kSpan of rawKeywordSpans) {
-    const overlapsEntity = occupiedRanges.some(
-      (occ) => Math.max(kSpan.start, occ.start) < Math.min(kSpan.end, occ.end)
-    )
-    if (!overlapsEntity) {
-      keywordSpans.push(kSpan)
-      occupiedRanges.push({ start: kSpan.start, end: kSpan.end })
-    }
-  }
-
-  // Step (c): Detect sensitive data (email, phone, CCCD, MST, STK) outside entity and keyword ranges
-  const allSensitive = findSensitive(streamText)
-  const specificMatches = allSensitive.filter((s) => s.kind !== 'address')
-  const specificSpans: ReplacementSpan[] = []
-
-  for (const sMatch of specificMatches) {
-    if (!maskKinds[sMatch.kind]) continue
-    if (keepValues.includes(sMatch.normalized)) continue
-
-    const overlapsOccupied = occupiedRanges.some(
-      (occ) => Math.max(sMatch.start, occ.start) < Math.min(sMatch.end, occ.end)
-    )
-    if (overlapsOccupied) continue
-
-    const replacementText = maskSensitive(sMatch.kind, sMatch.value, sMatch.normalized)
-    specificSpans.push({
-      start: sMatch.start,
-      end: sMatch.end,
-      replacementText,
-      type: 'sensitive',
-      kind: sMatch.kind,
+    nodeRanges.push({
+      node,
+      start,
+      end: streamText.length,
+      originalText: nfc,
+      isDelText: node.localName === 'delText',
     })
-    occupiedRanges.push({ start: sMatch.start, end: sMatch.end })
   }
+  return replaceParagraphStream(
+    { streamText, nodeRanges, virtualSepIndices: [] },
+    opts,
+    stats,
+    undefined,
+    record
+  )
+}
 
-  // Step (d): Address masking outside entity, keyword, and step (c) ranges
-  const addressMatches = allSensitive.filter((s) => s.kind === 'address')
-  const addressSpans: ReplacementSpan[] = []
-
-  if (maskKinds.address) {
-    for (const addrMatch of addressMatches) {
-      if (keepValues.includes(addrMatch.normalized)) continue
-
-      const subRanges = subtractRanges(
-        addrMatch.start,
-        addrMatch.end,
-        occupiedRanges
-      )
-
-      let addrReplaced = false
-      for (const [subStart, subEnd] of subRanges) {
-        const subRaw = streamText.slice(subStart, subEnd)
-        const trimmed = subRaw.trim()
-        if (trimmed.length < 3) continue
-
-        const leadingSpace = subRaw.length - subRaw.trimStart().length
-        const actualStart = subStart + leadingSpace
-        const actualEnd = actualStart + trimmed.length
-        const replacementText = maskAddress(trimmed)
-
-        addressSpans.push({
-          start: actualStart,
-          end: actualEnd,
-          replacementText,
-          type: 'sensitive',
-          kind: 'address',
-        })
-        addrReplaced = true
-      }
-
-      if (addrReplaced) {
-        stats.byKind.address++
-      }
-    }
+/** Thay trên một chuỗi rời (thuộc tính, thuộc tính tài liệu, ô dữ liệu). */
+export function replaceInString(
+  text: string,
+  opts: ReplaceTextOptions,
+  stats: AnonymizeReplacements,
+  record?: HistoryRecorder
+): string {
+  const source = text.normalize('NFC')
+  const spans = computeReplacementSpans(source, opts)
+  let result = ''
+  let cursor = 0
+  for (const span of spans) {
+    result += source.slice(cursor, span.start) + span.replacementText
+    cursor = span.end
+    countSpan(span, stats)
+    recordSpan(record, span, source.slice(span.start, span.end))
   }
-
-  const allSpans = [...entitySpans, ...keywordSpans, ...specificSpans, ...addressSpans]
-  if (allSpans.length === 0) return false
-
-  allSpans.sort((a, b) => a.start - b.start)
-
-  let streamModified = false
-
-  // Map replacement spans back onto nodes
-  for (const range of nodeRanges) {
-    const { node, start: nodeStart, end: nodeEnd, originalText: nodeText } = range
-    let result = ''
-    let cursor = nodeStart
-
-    for (const span of allSpans) {
-      if (span.end <= nodeStart || span.start >= nodeEnd) continue
-
-      if (span.start > cursor) {
-        result += nodeText.slice(cursor - nodeStart, Math.min(span.start, nodeEnd) - nodeStart)
-      }
-
-      if (span.start >= nodeStart && span.start < nodeEnd) {
-        result += span.replacementText
-        // Count replacement
-        if (span.type === 'entity') {
-          stats.entities++
-        } else if (span.type === 'keyword') {
-          stats.keywords++
-        } else if (span.kind && span.kind !== 'address') {
-          stats.byKind[span.kind]++
-        }
-      }
-
-      cursor = Math.min(span.end, nodeEnd)
-    }
-
-    if (cursor < nodeEnd) {
-      result += nodeText.slice(cursor - nodeStart)
-    }
-
-    if (result !== nodeText) {
-      node.textContent = result
-      if (/^\s|\s$/.test(result)) {
-        node.setAttribute('xml:space', 'preserve')
-      }
-      streamModified = true
-    }
-  }
-
-  return streamModified
+  return spans.length > 0 ? result + source.slice(cursor) : text
 }
 
 export interface StreamNodeRange {
@@ -630,6 +536,16 @@ function sanitizeSpansAgainstSeparators(
   return result
 }
 
+function countSpan(span: ReplacementSpan, stats: AnonymizeReplacements) {
+  if (span.type === 'entity') {
+    stats.entities++
+  } else if (span.type === 'keyword') {
+    stats.keywords++
+  } else if (span.kind) {
+    stats.byKind[span.kind]++
+  }
+}
+
 function applySpansToNodeRanges(
   nodeRanges: StreamNodeRange[],
   allSpans: ReplacementSpan[],
@@ -656,14 +572,7 @@ function applySpansToNodeRanges(
 
       if (span.start >= nodeStart && span.start < nodeEnd) {
         result += span.replacementText
-        // Count replacement
-        if (span.type === 'entity') {
-          stats.entities++
-        } else if (span.type === 'keyword') {
-          stats.keywords++
-        } else if (span.kind) {
-          stats.byKind[span.kind]++
-        }
+        countSpan(span, stats)
       }
 
       cursor = Math.min(span.end, nodeEnd)
@@ -685,22 +594,9 @@ function applySpansToNodeRanges(
   return streamModified
 }
 
-function replaceParagraphStream(
-  stream: ParagraphStream,
-  opts: {
-    customEntities?: CustomEntity[]
-    maskKinds?: Partial<Record<SensitiveKind, boolean>>
-    keepValues?: string[]
-    keywordRules?: KeywordRule[]
-  },
-  stats: AnonymizeReplacements,
-  targetFilter?: (range: StreamNodeRange) => boolean
-): boolean {
-  const { streamText, nodeRanges } = stream
-  if (streamText.length === 0 || nodeRanges.length === 0) return false
-
-  if (targetFilter && !nodeRanges.some(targetFilter)) return false
-
+/** Tính các đoạn cần thay, không chồng lấn, sắp theo vị trí. Thứ tự ưu tiên: thực thể, từ khoá, số/email, địa chỉ. */
+function computeReplacementSpans(streamText: string, opts: ReplaceTextOptions): ReplacementSpan[] {
+  if (!streamText) return []
   const customEntities = opts.customEntities || []
   const maskKinds = opts.maskKinds || {}
   const keepValues = opts.keepValues || []
@@ -798,36 +694,120 @@ function replaceParagraphStream(
     }
   }
 
-  const allSpans = [
+  return [
     ...entitySpans,
     ...keywordSpans,
     ...sanitizedSpecificSpans,
     ...addressSpans,
-  ]
-  if (allSpans.length === 0) return false
+  ].sort((a, b) => a.start - b.start)
+}
 
-  allSpans.sort((a, b) => a.start - b.start)
+function replaceParagraphStream(
+  stream: ParagraphStream,
+  opts: ReplaceTextOptions,
+  stats: AnonymizeReplacements,
+  targetFilter?: (range: StreamNodeRange) => boolean,
+  record?: HistoryRecorder
+): boolean {
+  const { streamText, nodeRanges } = stream
+  if (streamText.length === 0 || nodeRanges.length === 0) return false
+  if (targetFilter && !nodeRanges.some(targetFilter)) return false
 
-  return applySpansToNodeRanges(nodeRanges, allSpans, stats, targetFilter)
+  return applyAndRecord(stream, computeReplacementSpans(streamText, opts), stats, targetFilter, record)
+}
+
+function applyAndRecord(
+  stream: ParagraphStream,
+  spans: ReplacementSpan[],
+  stats: AnonymizeReplacements,
+  targetFilter?: (range: StreamNodeRange) => boolean,
+  record?: HistoryRecorder
+): boolean {
+  if (spans.length === 0) return false
+  if (record) {
+    const targets = stream.nodeRanges.filter((r) => !targetFilter || targetFilter(r))
+    for (const span of spans) {
+      if (targets.some((r) => Math.max(r.start, span.start) < Math.min(r.end, span.end))) {
+        recordSpan(record, span, stream.streamText.slice(span.start, span.end))
+      }
+    }
+  }
+  return applySpansToNodeRanges(stream.nodeRanges, spans, stats, targetFilter)
+}
+
+export interface NameReplacement {
+  name: string
+  label: string
+}
+
+/**
+ * Thay tên người tham gia trong chữ của một đoạn bình luận.
+ * Khớp trên cả đoạn nên tên bị Word cắt thành nhiều run vẫn được thay; tên dài được xét trước và phải
+ * trọn từ, để "Test 1" không ăn vào "Test 10". Tên một từ phân biệt hoa thường để "An" không khớp "an toàn".
+ */
+export function replaceNamesInParagraph(
+  p: Element,
+  names: NameReplacement[],
+  scope: { mentions: boolean; plain: boolean; deleted: boolean },
+  isExcluded: (node: Element) => boolean,
+  stats: AnonymizeReplacements,
+  record?: HistoryRecorder
+): boolean {
+  const sorted = names
+    .map((n) => ({ ...n, name: n.name.trim().normalize('NFC') }))
+    .filter((n) => n.name.length > 0)
+    .sort((a, b) => b.name.length - a.name.length)
+
+  const run = (stream: ParagraphStream, filter: (r: StreamNodeRange) => boolean): boolean => {
+    const excluded = stream.nodeRanges.filter((r) => isExcluded(r.node))
+    const taken: ReplacementSpan[] = []
+    for (const { name, label } of sorted) {
+      const boundary = '(?<![\\p{L}\\p{N}])'
+      const prefix = !scope.mentions ? boundary : scope.plain ? `(?:@|${boundary})` : '@'
+      const pattern = escapeRegex(name).replace(/\s+/g, '\\s+')
+      const regex = new RegExp(
+        `${prefix}${pattern}(?![\\p{L}\\p{N}])`,
+        /\s/.test(name) ? 'giu' : 'gu'
+      )
+      for (const m of stream.streamText.matchAll(regex)) {
+        const start = m.index
+        const end = start + m[0].length
+        const clash = (r: { start: number; end: number }) =>
+          Math.max(r.start, start) < Math.min(r.end, end)
+        if (taken.some(clash) || excluded.some(clash)) continue
+        taken.push({
+          start,
+          end,
+          replacementText: m[0].startsWith('@') ? `@${label}` : label,
+          type: 'identity',
+        })
+      }
+    }
+    const spans = sanitizeSpansAgainstSeparators(taken, stream.streamText).sort(
+      (a, b) => a.start - b.start
+    )
+    return applyAndRecord(stream, spans, stats, filter, record)
+  }
+
+  let modified = run(buildParagraphStream(p, 'body'), (r) => !r.isDelText)
+  if (scope.deleted && p.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'delText').length > 0) {
+    modified = run(buildParagraphStream(p, 'original'), (r) => r.isDelText) || modified
+  }
+  return modified
 }
 
 export function replaceParagraphText(
   p: Element,
-  opts: {
-    customEntities?: CustomEntity[]
-    maskKinds?: Partial<Record<SensitiveKind, boolean>>
-    keepValues?: string[]
-    deletedTextMode?: DeletedTextMode
-    keywordRules?: KeywordRule[]
-  },
-  stats: AnonymizeReplacements
+  opts: ReplaceTextOptions & { deletedTextMode?: DeletedTextMode },
+  stats: AnonymizeReplacements,
+  record?: HistoryRecorder
 ): boolean {
   let paragraphModified = false
 
   // 1. Regular text stream (w:t) with virtual separators
   const bodyStream = buildParagraphStream(p, 'body')
   if (bodyStream.streamText.length > 0) {
-    if (replaceParagraphStream(bodyStream, opts, stats, (range) => !range.isDelText)) {
+    if (replaceParagraphStream(bodyStream, opts, stats, (range) => !range.isDelText, record)) {
       paragraphModified = true
     }
   }
@@ -841,7 +821,7 @@ export function replaceParagraphText(
       const origStream = buildParagraphStream(p, 'original')
       if (origStream.streamText.length > 0) {
         // Apply replacements ONLY to w:delText nodes
-        if (replaceParagraphStream(origStream, opts, stats, (range) => range.isDelText)) {
+        if (replaceParagraphStream(origStream, opts, stats, (range) => range.isDelText, record)) {
           paragraphModified = true
         }
       }
@@ -850,7 +830,7 @@ export function replaceParagraphText(
     // Fallback masking if any delText remains after element removal, but NO keyword rules applied
     const delNodes = getDirectParagraphTNodes(p, 'delText')
     if (delNodes.length > 0) {
-      if (replaceNodeListText(delNodes, { ...opts, keywordRules: undefined }, stats)) {
+      if (replaceNodeListText(delNodes, { ...opts, keywordRules: undefined }, stats, record)) {
         paragraphModified = true
       }
     }
@@ -862,13 +842,20 @@ export function replaceParagraphText(
 export function replaceTextInXmlDocument(
   doc: Document,
   opts: Pick<AnonymizeOptions, 'customEntities' | 'maskKinds' | 'keepValues' | 'deletedTextMode' | 'keywordRules'>,
-  stats: AnonymizeReplacements
+  stats: AnonymizeReplacements,
+  path = '',
+  history?: (entry: Omit<HistoryEntry, 'seq'>) => void
 ): boolean {
+  const locate = history ? createParagraphLocator(path, doc) : null
   const paragraphs = Array.from(doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'p'))
   let modified = false
 
   for (const p of paragraphs) {
-    if (replaceParagraphText(p, opts, stats)) {
+    const record: HistoryRecorder | undefined =
+      history && locate && !isFallbackCopy(p)
+        ? (entry) => history({ ...entry, location: locate(p) })
+        : undefined
+    if (replaceParagraphText(p, opts, stats, record)) {
       modified = true
     }
   }

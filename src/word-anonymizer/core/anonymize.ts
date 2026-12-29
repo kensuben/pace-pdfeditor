@@ -1,15 +1,30 @@
 import { OOXML_NAMESPACES } from './constants'
+import {
+  collectCustomXmlSlots,
+  collectDrawingTextGroups,
+  collectHiddenAttributes,
+  isCustomXmlItem,
+  readXmlText,
+} from './hiddenText'
+import { createParagraphLocator, describePart, HistoryRecorder, isFallbackCopy } from './history'
 import { inspectLoadedDocx } from './inspect'
 import { normalizeString } from './normalize'
 import { maskPhone, normalizePhone } from './sensitive'
-import { replaceKeywordsInString, replaceTextInXmlDocument } from './textReplace'
+import {
+  replaceInString,
+  replaceKeywordsInString,
+  replaceNamesInParagraph,
+  replaceNodeListText,
+  replaceTextInXmlDocument,
+} from './textReplace'
 import {
   AnonymizeOptions,
   AnonymizeReplacements,
   AnonymizeResult,
-  CustomEntity,
+  HistoryCategory,
+  HistoryEntry,
+  HistoryMethod,
   IdentityMapping,
-  KeywordRule,
   MappedIdentity,
 } from './types'
 import { parseXml, serializeXml } from './xml'
@@ -54,70 +69,9 @@ function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function replaceMetadataDoc(
-  doc: Document,
-  entities: CustomEntity[],
-  keywordRules: KeywordRule[] = []
-): { modified: boolean; keywordReplacements: number } {
-  if (entities.length === 0 && keywordRules.length === 0) {
-    return { modified: false, keywordReplacements: 0 }
-  }
-  let modified = false
-  let keywordReplacements = 0
-
-  const textNodes: Node[] = []
-  const walk = (node: Node) => {
-    if (node.nodeType === 3 /* Node.TEXT_NODE */) {
-      textNodes.push(node)
-    } else if (node.nodeType === 1 /* Node.ELEMENT_NODE */) {
-      for (let i = 0; i < node.childNodes.length; i++) {
-        walk(node.childNodes[i])
-      }
-    }
-  }
-  walk(doc.documentElement)
-
-  for (const tNode of textNodes) {
-    let text = (tNode.textContent || '').normalize('NFC')
-    let textChanged = false
-
-    for (const entity of entities) {
-      for (const val of entity.values) {
-        const trimmedVal = val.trim().normalize('NFC')
-        if (trimmedVal.length < 2) continue
-
-        const valLower = trimmedVal.toLowerCase()
-        const textLower = text.toLowerCase()
-
-        if (textLower.includes(valLower)) {
-          const regex = new RegExp(
-            `(?<![\\p{L}\\p{N}])${escapeRegex(trimmedVal)}(?![\\p{L}\\p{N}])`,
-            'gui'
-          )
-          if (regex.test(text)) {
-            text = text.replace(regex, entity.label)
-            textChanged = true
-          }
-        }
-      }
-    }
-
-    if (keywordRules.length > 0) {
-      const kwRes = replaceKeywordsInString(text, keywordRules)
-      if (kwRes.count > 0) {
-        text = kwRes.text
-        keywordReplacements += kwRes.count
-        textChanged = true
-      }
-    }
-
-    if (textChanged) {
-      tNode.textContent = text
-      modified = true
-    }
-  }
-
-  return { modified, keywordReplacements }
+function collectTextNodes(root: Node): Node[] {
+  if (root.nodeType === 3 /* Node.TEXT_NODE */) return [root]
+  return Array.from(root.childNodes).flatMap(collectTextNodes)
 }
 
 // TODO(verify): Cấu trúc mention w:hyperlink kết hợp mailto: - Word 365 dùng w:hyperlink trỏ rel mailto, cần kiểm tra thêm khi mention nằm trong comment phức tạp hoặc phân tách nhiều w:r/w:t.
@@ -158,6 +112,41 @@ export async function anonymizeDocx(
     },
     deletedRunsRemoved: 0,
   }
+
+  const history: { rank: number; entry: Omit<HistoryEntry, 'seq'> }[] = []
+  const note = (
+    path: string,
+    category: HistoryCategory,
+    method: HistoryMethod,
+    original: string,
+    replacement: string,
+    where = ''
+  ) => {
+    const part = describePart(path)
+    history.push({
+      rank: part.rank,
+      entry: {
+        category,
+        method,
+        original: original.trim(),
+        replacement,
+        location: where ? `${part.label}, ${where}` : part.label,
+      },
+    })
+  }
+  const recorderAt = (path: string, where = ''): HistoryRecorder => (e) =>
+    note(path, e.category, e.method, e.original, e.replacement, where)
+
+  // Tên tác giả và ngày giờ lặp lại ở từng bình luận/sửa đổi nên gộp thành một dòng kèm số chỗ.
+  const authorHits = new Map<string, { path: string; author: string; label: string; count: number }>()
+  const dateHits = new Map<string, number>()
+  const noteAuthor = (path: string, author: string, label: string) => {
+    const key = `${path}|${author}`
+    const hit = authorHits.get(key)
+    if (hit) hit.count++
+    else authorHits.set(key, { path, author, label, count: 1 })
+  }
+  const noteDate = (path: string) => dateHits.set(path, (dateHits.get(path) || 0) + 1)
 
   const getMapped = (rawAuthor: string): MappedIdentity | undefined => {
     const key = normalizeString(rawAuthor)
@@ -221,6 +210,7 @@ export async function anonymizeDocx(
       if (authorAttr?.value) {
         const mapped = getMapped(authorAttr.value)
         if (mapped) {
+          noteAuthor('word/comments.xml', authorAttr.value, mapped.label)
           authorAttr.value = mapped.label
           commentsModified = true
 
@@ -238,6 +228,7 @@ export async function anonymizeDocx(
         const dateAttr = commentEl.getAttributeNodeNS(OOXML_NAMESPACES.w, 'date')
         if (dateAttr) {
           commentEl.removeAttributeNode(dateAttr)
+          noteDate('word/comments.xml')
           commentsModified = true
         }
 
@@ -273,6 +264,7 @@ export async function anonymizeDocx(
         ) {
           const mapped = getMapped(attr.value)
           if (mapped) {
+            noteAuthor('word/comments.xml', attr.value, mapped.label)
             attr.value = mapped.label
             commentsModified = true
           }
@@ -284,6 +276,7 @@ export async function anonymizeDocx(
             attr.namespaceURI === OOXML_NAMESPACES.w
           ) {
             el.removeAttributeNode(attr)
+            noteDate('word/comments.xml')
             commentsModified = true
           } else if (
             attr.localName === 'dateUtc' &&
@@ -297,6 +290,19 @@ export async function anonymizeDocx(
         }
       }
     }
+
+    const locateComment = createParagraphLocator('word/comments.xml', doc)
+    const recordInComment = (el: Element, original: string, replacement: string) =>
+      history.push({
+        rank: describePart('word/comments.xml').rank,
+        entry: {
+          category: 'identity',
+          method: 'replaced',
+          original,
+          replacement,
+          location: locateComment(el),
+        },
+      })
 
     // Process mentions via w:hyperlink
     if (opts.replaceMentions) {
@@ -331,6 +337,11 @@ export async function anonymizeDocx(
           displayText = displayText.replace(/^@/, '').trim()
 
           const mapped = findMappedForMention(email, displayText)
+          recordInComment(
+            hl,
+            [displayText && `@${displayText}`, email].filter(Boolean).join(' — '),
+            `@${mapped?.label ?? 'Người khác'}`
+          )
           if (mapped) {
             if (textNodes.length > 0) {
               textNodes[0].textContent = `@${mapped.label}`
@@ -382,6 +393,7 @@ export async function anonymizeDocx(
           ) {
             const rawEmail = target.slice('mailto:'.length).trim().toLowerCase()
             const mapped = findMappedForMention(rawEmail, '')
+            note('word/_rels/comments.xml.rels', 'identity', 'replaced', rawEmail, mapped?.label ?? 'Người khác')
             if (mapped) {
               rel.setAttribute(
                 'Target',
@@ -405,39 +417,21 @@ export async function anonymizeDocx(
 
     // Process plain text inside comments for participants
     if (opts.replaceMentions || opts.replaceNamesInCommentText) {
-      const textEls = doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 't')
-      for (let i = 0; i < textEls.length; i++) {
-        const textNode = textEls[i]
-        const hl = findNearestHyperlinkAncestor(textNode)
-        if (hl && processedMentionHyperlinks.has(hl)) {
-          continue
-        }
-
-        let currentText = textNode.textContent || ''
-        let textChanged = false
-
-        for (const [authorName, mapped] of Object.entries(mapping)) {
-          if (opts.replaceMentions) {
-            const mentionPattern = new RegExp(`@${escapeRegex(authorName)}`, 'g')
-            if (mentionPattern.test(currentText)) {
-              currentText = currentText.replace(mentionPattern, `@${mapped.label}`)
-              textChanged = true
-            }
-          }
-
-          if (opts.replaceNamesInCommentText) {
-            const namePattern = new RegExp(escapeRegex(authorName), 'g')
-            if (namePattern.test(currentText)) {
-              currentText = currentText.replace(namePattern, mapped.label)
-              textChanged = true
-            }
-          }
-        }
-
-        if (textChanged) {
-          textNode.textContent = currentText
-          commentsModified = true
-        }
+      const names = Object.entries(mapping).map(([name, m]) => ({ name, label: m.label }))
+      const scope = {
+        mentions: opts.replaceMentions,
+        plain: opts.replaceNamesInCommentText,
+        deleted: opts.deletedTextMode === 'mask',
+      }
+      const isProcessedMention = (node: Element) => {
+        const hl = findNearestHyperlinkAncestor(node)
+        return hl !== null && processedMentionHyperlinks.has(hl)
+      }
+      for (const p of Array.from(doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'p'))) {
+        const changed = replaceNamesInParagraph(p, names, scope, isProcessedMention, replacements, (e) =>
+          recordInComment(p, e.original, e.replacement)
+        )
+        if (changed) commentsModified = true
       }
     }
 
@@ -486,6 +480,7 @@ export async function anonymizeDocx(
         ) {
           const mapped = getMapped(attr.value)
           if (mapped) {
+            noteAuthor(path, attr.value, mapped.label)
             attr.value = mapped.label
             partModified = true
           }
@@ -497,6 +492,7 @@ export async function anonymizeDocx(
             attr.namespaceURI === OOXML_NAMESPACES.w
           ) {
             el.removeAttributeNode(attr)
+            noteDate(path)
             partModified = true
           } else if (
             attr.localName === 'dateUtc' &&
@@ -569,6 +565,7 @@ export async function anonymizeDocx(
       if (author) {
         const mapped = getMapped(author)
         if (mapped) {
+          note('docProps/', 'identity', 'replaced', author, mapped.label, 'danh sách người tham gia')
           if (personEl.hasAttributeNS(OOXML_NAMESPACES.w15, 'author')) {
             const attr = personEl.getAttributeNodeNS(OOXML_NAMESPACES.w15, 'author')
             if (attr) attr.value = mapped.label
@@ -583,6 +580,11 @@ export async function anonymizeDocx(
         personEl.getElementsByTagNameNS(OOXML_NAMESPACES.w15, 'presenceInfo')
       )
       for (const presence of presenceEls) {
+        const userId =
+          presence.getAttributeNS(OOXML_NAMESPACES.w15, 'userId') || presence.getAttribute('userId')
+        if (userId) {
+          note('docProps/', 'identity', 'removed', userId, '', 'mã tài khoản người tham gia')
+        }
         personEl.removeChild(presence)
         peopleModified = true
       }
@@ -604,6 +606,9 @@ export async function anonymizeDocx(
 
       const creatorEl = doc.getElementsByTagNameNS(OOXML_NAMESPACES.dc, 'creator')[0]
       if (creatorEl) {
+        if (creatorEl.textContent?.trim()) {
+          note('docProps/core.xml', 'metadata', 'replaced', creatorEl.textContent, 'Anonymized', 'người tạo')
+        }
         creatorEl.textContent = 'Anonymized'
         coreModified = true
       }
@@ -613,6 +618,9 @@ export async function anonymizeDocx(
         'lastModifiedBy'
       )[0]
       if (modifiedByEl) {
+        if (modifiedByEl.textContent?.trim()) {
+          note('docProps/core.xml', 'metadata', 'replaced', modifiedByEl.textContent, 'Anonymized', 'người sửa cuối')
+        }
         modifiedByEl.textContent = 'Anonymized'
         coreModified = true
       }
@@ -622,6 +630,7 @@ export async function anonymizeDocx(
         'lastPrinted'
       )[0]
       if (lastPrintedEl && lastPrintedEl.parentNode) {
+        note('docProps/core.xml', 'metadata', 'removed', lastPrintedEl.textContent || '', '', 'thời điểm in cuối')
         lastPrintedEl.parentNode.removeChild(lastPrintedEl)
         coreModified = true
       }
@@ -641,9 +650,13 @@ export async function anonymizeDocx(
       const doc = parseXml(xmlText)
       let appModified = false
 
-      for (const tag of ['Company', 'Manager', 'HyperlinkBase']) {
+      const appFields = { Company: 'công ty', Manager: 'người quản lý', HyperlinkBase: 'gốc liên kết' }
+      for (const [tag, where] of Object.entries(appFields)) {
         const el = doc.getElementsByTagNameNS(OOXML_NAMESPACES.appProps, tag)[0]
         if (el) {
+          if (el.textContent?.trim()) {
+            note('docProps/app.xml', 'metadata', 'removed', el.textContent, '', where)
+          }
           el.textContent = ''
           appModified = true
         }
@@ -654,6 +667,10 @@ export async function anonymizeDocx(
         'Template'
       )[0]
       if (templateEl) {
+        const template = templateEl.textContent?.trim() || ''
+        if (template && !/^Normal(\.dotm?)?$/i.test(template)) {
+          note('docProps/app.xml', 'metadata', 'replaced', template, 'Normal.dotm', 'tên mẫu tài liệu')
+        }
         templateEl.textContent = 'Normal.dotm'
         appModified = true
       }
@@ -665,6 +682,29 @@ export async function anonymizeDocx(
     }
   }
 
+  // 6b. Ảnh thu nhỏ là hình chụp trang đầu của bản gốc: để lại thì mọi thứ vừa che vẫn đọc được
+  if (opts.scrubDocProps) {
+    const rootRelsFile = zip.file('_rels/.rels')
+    if (rootRelsFile) {
+      const doc = parseXml(await rootRelsFile.async('string'))
+      const thumbnailRels = Array.from(
+        doc.getElementsByTagNameNS(OOXML_NAMESPACES.rels, 'Relationship')
+      ).filter((rel) => rel.getAttribute('Type')?.endsWith('/metadata/thumbnail'))
+      for (const rel of thumbnailRels) {
+        zip.remove((rel.getAttribute('Target') || '').replace(/^\//, ''))
+        rel.parentNode?.removeChild(rel)
+      }
+      if (thumbnailRels.length > 0) {
+        zip.file('_rels/.rels', serializeXml(doc))
+        modifiedParts.push('_rels/.rels')
+      }
+    }
+    for (const path of entries.filter((p) => p.startsWith('docProps/thumbnail'))) {
+      zip.remove(path)
+      note('docProps/', 'metadata', 'removed', 'Ảnh thu nhỏ trang đầu', '', 'ảnh thu nhỏ')
+    }
+  }
+
   // 7. Process docProps/custom.xml
   const customFile = zip.file('docProps/custom.xml')
   if (customFile) {
@@ -672,7 +712,20 @@ export async function anonymizeDocx(
     const doc = parseXml(xmlText)
     let customModified = false
 
+    const noteProp = (prop: Element) =>
+      note(
+        'docProps/custom.xml',
+        'metadata',
+        'removed',
+        `${prop.getAttribute('name') || ''}: ${prop.textContent?.trim() || ''}`,
+        '',
+        'thuộc tính tuỳ chỉnh'
+      )
+
     if (opts.customPropsPolicy === 'remove-all') {
+      Array.from(
+        doc.getElementsByTagNameNS(OOXML_NAMESPACES.customProps, 'property')
+      ).forEach(noteProp)
       const root = doc.documentElement
       while (root.firstChild) {
         root.removeChild(root.firstChild)
@@ -685,6 +738,7 @@ export async function anonymizeDocx(
       for (const prop of propEls) {
         const name = prop.getAttribute('name') || ''
         if (!name.startsWith('MSIP_Label_')) {
+          noteProp(prop)
           prop.parentNode?.removeChild(prop)
           customModified = true
         }
@@ -716,6 +770,40 @@ export async function anonymizeDocx(
     return { masked: true, maskedValue: maskPhone(norm) }
   }
 
+  const rewriteFieldCode = (instr: string, path: string): string => {
+    const where = 'mã trường'
+    let next = instr
+    if (/HYPERLINK/i.test(next)) {
+      next = next.replace(/mailto:([^\s"]+)/i, (whole, email: string) => {
+        if (!isEmailMasked(email)) return whole
+        note(path, 'email', 'masked', email, 'masked@anonymized.invalid', where)
+        return 'mailto:masked@anonymized.invalid'
+      })
+      next = next.replace(/tel:([^\s"]+)/i, (whole, phone: string) => {
+        const { masked, maskedValue } = isPhoneMasked(phone)
+        if (!masked) return whole
+        note(path, 'phone', 'masked', phone, maskedValue, where)
+        return `tel:${maskedValue}`
+      })
+    }
+    for (const entity of opts.customEntities) {
+      for (const val of entity.values) {
+        if (!val) continue
+        next = next.replace(new RegExp(escapeRegex(val), 'gi'), (found) => {
+          note(path, entity.kind, 'replaced', found, entity.label, where)
+          return entity.label
+        })
+      }
+    }
+    const kwRes = replaceKeywordsInString(next, opts.keywordRules)
+    if (kwRes.count > 0) {
+      note(path, 'keyword', 'replaced', next, kwRes.text, where)
+      replacements.keywords += kwRes.count
+      next = kwRes.text
+    }
+    return next
+  }
+
   // 8. Run paragraph text replacement on all document text parts (document, header, footer, footnote, endnote, comments, etc.)
   for (const path of entries) {
     if (!path.startsWith('word/') || !path.endsWith('.xml') || path === 'word/people.xml') {
@@ -729,6 +817,13 @@ export async function anonymizeDocx(
     const doc = parseXml(xmlText)
 
     let docModified = false
+    const locate = createParagraphLocator(path, doc)
+    const textOpts = {
+      customEntities: opts.customEntities,
+      maskKinds: opts.maskKinds,
+      keepValues: opts.keepValues,
+      keywordRules: opts.keywordRules,
+    }
 
     // W-13: Handle 'remove' mode for deleted text (Track Changes)
     if (opts.deletedTextMode === 'remove') {
@@ -760,6 +855,23 @@ export async function anonymizeDocx(
           const runCount = del.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'r').length
           const textCount = delTexts.length + delInstrs.length
           replacements.deletedRunsRemoved += Math.max(1, runCount, textCount)
+          const removedText = Array.from(delTexts)
+            .map((el) => el.textContent || '')
+            .join('')
+          let paragraph: Element | null = del.parentElement
+          while (paragraph && paragraph.localName !== 'p') paragraph = paragraph.parentElement
+          if (removedText.trim() && !isFallbackCopy(del)) {
+            history.push({
+              rank: describePart(path).rank,
+              entry: {
+                category: 'deleted-text',
+                method: 'removed',
+                original: removedText.trim(),
+                replacement: '',
+                location: paragraph ? locate(paragraph) : describePart(path).label,
+              },
+            })
+          }
           del.parentNode?.removeChild(del)
           docModified = true
         }
@@ -769,109 +881,51 @@ export async function anonymizeDocx(
     if (
       replaceTextInXmlDocument(
         doc,
-        {
-          customEntities: opts.customEntities,
-          maskKinds: opts.maskKinds,
-          keepValues: opts.keepValues,
-          deletedTextMode: opts.deletedTextMode,
-          keywordRules: opts.keywordRules,
-        },
-        replacements
+        { ...textOpts, deletedTextMode: opts.deletedTextMode },
+        replacements,
+        path,
+        (entry) => history.push({ rank: describePart(path).rank, entry })
       )
     ) {
       docModified = true
     }
 
-    // Also replace HYPERLINK field codes in w:instrText, w:delInstrText, and w:fldSimple
-    const fldSimples = doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'fldSimple')
-    for (let i = 0; i < fldSimples.length; i++) {
-      const el = fldSimples[i]
-      const instr = el.getAttributeNS(OOXML_NAMESPACES.w, 'instr') || ''
-      let newInstr = instr
-      if (/HYPERLINK/i.test(newInstr)) {
-        // mailto:
-        const mailtoMatch = newInstr.match(/mailto:([^\s"]+)/i)
-        if (mailtoMatch && isEmailMasked(mailtoMatch[1])) {
-          newInstr = newInstr.replace(
-            /mailto:[^\s"]+/i,
-            'mailto:masked@anonymized.invalid'
-          )
-        }
-        // tel:
-        const telMatch = newInstr.match(/tel:([^\s"]+)/i)
-        if (telMatch) {
-          const { masked, maskedValue } = isPhoneMasked(telMatch[1])
-          if (masked) {
-            newInstr = newInstr.replace(/tel:[^\s"]+/i, `tel:${maskedValue}`)
-          }
-        }
-      }
-      for (const entity of opts.customEntities) {
-        for (const val of entity.values) {
-          if (!val || val.length === 0) continue
-          const regex = new RegExp(escapeRegex(val), 'gi')
-          if (regex.test(newInstr)) {
-            newInstr = newInstr.replace(regex, entity.label)
-          }
-        }
-      }
-      if (opts.keywordRules && opts.keywordRules.length > 0) {
-        const kwRes = replaceKeywordsInString(newInstr, opts.keywordRules)
-        if (kwRes.count > 0) {
-          newInstr = kwRes.text
-          replacements.keywords += kwRes.count
-        }
-      }
-      if (newInstr !== instr) {
-        el.setAttributeNS(OOXML_NAMESPACES.w, 'instr', newInstr)
+    // Chữ trong biểu đồ/SmartArt và chữ nằm trong thuộc tính (mô tả hình, ô nhập liệu, biến tài liệu…)
+    for (const nodes of collectDrawingTextGroups(doc)) {
+      if (replaceNodeListText(nodes, textOpts, replacements, recorderAt(path))) docModified = true
+    }
+    for (const slot of collectHiddenAttributes(doc)) {
+      const next = replaceInString(
+        slot.text,
+        textOpts,
+        replacements,
+        slot.duplicate ? undefined : recorderAt(path, slot.where)
+      )
+      if (next !== slot.text) {
+        slot.write(next)
         docModified = true
       }
     }
 
-    const targetInstrElements = [
+    // Also replace HYPERLINK field codes in w:instrText, w:delInstrText, and w:fldSimple
+    for (const el of Array.from(doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'fldSimple'))) {
+      const instr = el.getAttributeNS(OOXML_NAMESPACES.w, 'instr') || ''
+      const next = rewriteFieldCode(instr, path)
+      if (next !== instr) {
+        el.setAttributeNS(OOXML_NAMESPACES.w, 'instr', next)
+        docModified = true
+      }
+    }
+    for (const el of [
       ...Array.from(doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'instrText')),
       ...(opts.deletedTextMode !== 'keep'
         ? Array.from(doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'delInstrText'))
         : []),
-    ]
-    for (let i = 0; i < targetInstrElements.length; i++) {
-      const el = targetInstrElements[i]
+    ]) {
       const instr = el.textContent || ''
-      let newInstr = instr
-      if (/HYPERLINK/i.test(newInstr)) {
-        const mailtoMatch = newInstr.match(/mailto:([^\s"]+)/i)
-        if (mailtoMatch && isEmailMasked(mailtoMatch[1])) {
-          newInstr = newInstr.replace(
-            /mailto:[^\s"]+/i,
-            'mailto:masked@anonymized.invalid'
-          )
-        }
-        const telMatch = newInstr.match(/tel:([^\s"]+)/i)
-        if (telMatch) {
-          const { masked, maskedValue } = isPhoneMasked(telMatch[1])
-          if (masked) {
-            newInstr = newInstr.replace(/tel:[^\s"]+/i, `tel:${maskedValue}`)
-          }
-        }
-      }
-      for (const entity of opts.customEntities) {
-        for (const val of entity.values) {
-          if (!val || val.length === 0) continue
-          const regex = new RegExp(escapeRegex(val), 'gi')
-          if (regex.test(newInstr)) {
-            newInstr = newInstr.replace(regex, entity.label)
-          }
-        }
-      }
-      if (opts.keywordRules && opts.keywordRules.length > 0) {
-        const kwRes = replaceKeywordsInString(newInstr, opts.keywordRules)
-        if (kwRes.count > 0) {
-          newInstr = kwRes.text
-          replacements.keywords += kwRes.count
-        }
-      }
-      if (newInstr !== instr) {
-        el.textContent = newInstr
+      const next = rewriteFieldCode(instr, path)
+      if (next !== instr) {
+        el.textContent = next
         docModified = true
       }
     }
@@ -908,6 +962,7 @@ export async function anonymizeDocx(
           isEmailMasked(rawEmail)
         ) {
           rel.setAttribute('Target', 'mailto:masked@anonymized.invalid')
+          note(path, 'email', 'masked', rawEmail, 'masked@anonymized.invalid')
           relsModified = true
         }
       } else if (target.toLowerCase().startsWith('tel:')) {
@@ -915,6 +970,7 @@ export async function anonymizeDocx(
         const { masked, maskedValue } = isPhoneMasked(rawPhone)
         if (masked) {
           rel.setAttribute('Target', `tel:${maskedValue}`)
+          note(path, 'phone', 'masked', rawPhone, maskedValue)
           relsModified = true
         }
       }
@@ -936,14 +992,66 @@ export async function anonymizeDocx(
     const xmlText = await file.async('string')
     const doc = parseXml(xmlText)
 
-    const metaRes = replaceMetadataDoc(doc, opts.customEntities, opts.keywordRules)
-    if (metaRes.modified) {
-      replacements.keywords += metaRes.keywordReplacements
+    // custom.xml giữ nhãn bảo mật MSIP dạng GUID nên không dò số/email ở đó, chỉ thay tên và từ khoá
+    const metaOpts = {
+      customEntities: opts.customEntities,
+      keywordRules: opts.keywordRules,
+      keepValues: opts.keepValues,
+      maskKinds: metaPath === 'docProps/custom.xml' ? {} : opts.maskKinds,
+    }
+    let metaModified = false
+    for (const node of collectTextNodes(doc.documentElement)) {
+      const text = node.textContent || ''
+      const next = replaceInString(text, metaOpts, replacements, recorderAt(metaPath))
+      if (next !== text) {
+        node.textContent = next
+        metaModified = true
+      }
+    }
+    if (metaModified) {
       zip.file(metaPath, serializeXml(doc))
       if (!modifiedParts.includes(metaPath)) {
         modifiedParts.push(metaPath)
       }
     }
+  }
+
+  // 11. customXml: Word lấy dữ liệu ở đây điền lại vào ô nhập liệu khi mở file, để sót là tên thật hiện trở lại
+  for (const path of entries.filter(isCustomXmlItem)) {
+    const file = zip.file(path)
+    if (!file) continue
+    let doc: Document
+    try {
+      doc = parseXml(await readXmlText(file))
+    } catch {
+      warnings.push(`Không đọc được '${path}' nên phần này chưa được ẩn danh. Cần kiểm tra thủ công.`)
+      continue
+    }
+    let itemModified = false
+    const itemOpts = {
+      customEntities: opts.customEntities,
+      maskKinds: opts.maskKinds,
+      keepValues: opts.keepValues,
+      keywordRules: opts.keywordRules,
+    }
+    for (const slot of collectCustomXmlSlots(doc)) {
+      const next = replaceInString(slot.text, itemOpts, replacements, recorderAt(path))
+      if (next !== slot.text) {
+        slot.write(next)
+        itemModified = true
+      }
+    }
+    if (itemModified) {
+      zip.file(path, serializeXml(doc))
+      modifiedParts.push(path)
+    }
+  }
+
+  for (const hit of authorHits.values()) {
+    note(hit.path, 'identity', 'replaced', hit.author, hit.label, `tên tác giả (${hit.count} chỗ)`)
+  }
+  for (const [path, count] of dateHits) {
+    note(path, 'date', 'removed', '', '', `${count} mốc thời gian`)
   }
 
   const blob = await zip.generateAsync({
@@ -964,6 +1072,9 @@ export async function anonymizeDocx(
       modifiedParts,
       warnings,
       replacements,
+      history: history
+        .sort((a, b) => a.rank - b.rank)
+        .map(({ entry }, i) => ({ seq: i + 1, ...entry })),
     },
   }
 }

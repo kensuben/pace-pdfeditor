@@ -209,5 +209,12 @@ Mức độ: 🔴 Cao · 🟠 Trung bình · 🟡 Thấp. Đây là phát hiện
 | W-15 | Gợi ý pháp nhân / người đại diện / chức vụ / số giấy uỷ quyền / số hợp đồng từ nhãn (cả trong chữ đã xoá) → người dùng duyệt → thêm vào entity hoặc từ khoá | W-13, W-14 | `docs/planning/antigravity/W-15_label-based-entity-suggestions.md` |
 
 | F-14 | Sửa lõi phát hiện khi QA W-15b (có từ trước): tab/xuống dòng không phải ranh giới (tên trước tab không được thay; email trước xuống dòng làm hỏng chữ dòng sau); nhãn ở chữ thường không áp cho giá trị trong chữ đã xoá (địa chỉ/MST lộ, residual không báo) | W-14 | `docs/planning/antigravity/F-14_word-stream-separators-and-label-context.md` |
+| W-16 | Lịch sử ẩn danh: bảng từng mục đã thay (loại, gốc, sau, vị trí), tải Excel bản nội bộ hoặc bản không có nội dung gốc, tuỳ chọn tải kèm tài liệu. Rà soát lõi và vá các chỗ lộ bên dưới | W-13, W-14, F-14 | Claude làm trực tiếp theo yêu cầu 2026-12-29 |
+
+**Rà soát W-16 (2026-12-29), chạy thử trên file giả, đã vá và có test:**
+- Email/SĐT/tên trong biểu đồ, SmartArt, mô tả hình (alt text), ô nhập liệu, biến tài liệu và `customXml` không được thay; email/SĐT ở đó còn không bị báo sót. Word điền lại ô nhập liệu từ `customXml` khi mở file nên tên thật có thể hiện trở lại.
+- `docProps/thumbnail.*` (ảnh chụp trang đầu bản gốc) bị giữ lại.
+- Tên người này là phần đầu tên người kia ("Test 1", "Test 10") thì bị gán nhầm người; tên bị Word cắt thành nhiều run hoặc khác hoa thường thì không được thay trong bình luận.
+- Còn giới hạn: chữ trong ảnh, file nhúng (Excel trong biểu đồ) và liên kết web chứa tên vẫn phải tự kiểm tra.
 
 **Rủi ro:** gợi ý theo nhãn có thể nhận nhầm/sót với mẫu hợp đồng khác mẫu PACE → luôn qua bước duyệt; từ khoá do người dùng nhập có thể chứa tên thật → không lưu `localStorage`, không ghi log.

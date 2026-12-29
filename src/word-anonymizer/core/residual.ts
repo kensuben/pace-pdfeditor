@@ -1,5 +1,12 @@
 import JSZip from 'jszip'
 import { OOXML_NAMESPACES } from './constants'
+import {
+  collectCustomXmlSlots,
+  collectDrawingTextGroups,
+  collectHiddenAttributes,
+  isCustomXmlItem,
+  readXmlText,
+} from './hiddenText'
 import { foldSearchString } from './normalize'
 import { findSensitive, isMaskedValue, normalizePhone } from './sensitive'
 import { buildParagraphStream, findKeywordMatches } from './textReplace'
@@ -472,6 +479,47 @@ export async function scanResidual(
         } catch {
           // Ignore XML parse errors
         }
+      }
+    }
+  }
+
+  // 5. Chữ ngoài đoạn văn: biểu đồ/SmartArt, mô tả hình, ô nhập liệu, customXml
+  for (const path of filePaths) {
+    const file = zip.file(path)
+    if (!file) continue
+    const isWordPart = path.startsWith('word/') && path.endsWith('.xml')
+    if (!isWordPart && !isCustomXmlItem(path)) continue
+
+    let doc: Document
+    try {
+      doc = parseXml(await readXmlText(file))
+    } catch {
+      continue
+    }
+    const texts = isWordPart
+      ? [
+          ...collectDrawingTextGroups(doc).map((g) => g.map((el) => el.textContent || '').join('')),
+          ...collectHiddenAttributes(doc).map((slot) => slot.text),
+        ]
+      : collectCustomXmlSlots(doc).map((slot) => slot.text)
+
+    const labels = keywordRules.map((r) => r.replace?.trim() || '****')
+    for (const text of texts) {
+      const leaked = [
+        ...findSensitive(text)
+          .filter(
+            (m) =>
+              maskKinds[m.kind] &&
+              !keepValues.includes(m.normalized) &&
+              !isMaskedValue(m.kind, m.value)
+          )
+          .map((m) => m.value),
+        ...findKeywordMatches(text, keywordRules)
+          .map((m) => m.matchedText || '')
+          .filter((found) => !labels.some((l) => l.includes(found) && text.includes(l))),
+      ]
+      for (const matchedString of leaked) {
+        findings.push({ part: path, matchedString, count: 1, category: 'metadata' })
       }
     }
   }
