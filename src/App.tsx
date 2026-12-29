@@ -37,6 +37,7 @@ import {
   useToolbarLayout,
   ToolbarOverflowMenu,
   probePageImages,
+  promoteNestedImages,
   pdfToView,
   reorderAnnotations,
   type LayerAction,
@@ -496,6 +497,8 @@ function App() {
 
         let imgRegions = cache.imageProbes.get(targetPage)
         if (!imgRegions) {
+          // Chạy sau probeTextStyles vì bước này viết lại nội dung trang trong bản dò
+          promoteNestedImages(cache.doc, pageIndex)
           const probed = probePageImages(cache.doc, pageIndex)
           imgRegions = probed.images.map((img) => {
             const [x0, y0, w, h] = [img.bbox.x, img.bbox.y, img.bbox.width, img.bbox.height]

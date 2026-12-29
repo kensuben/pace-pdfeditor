@@ -471,7 +471,10 @@ export async function extractCleanImagePreview(
       const OPS_SAVE = 10
       const OPS_RESTORE = 11
       const OPS_TRANSFORM = 12
-      const paintImageOps = new Set([85, 88])
+      const OPS_FORM_BEGIN = 74
+      const OPS_FORM_END = 75
+      const OPS_INLINE_IMAGE = 86
+      const paintImageOps = new Set([85, OPS_INLINE_IMAGE, 88])
 
       // Xác định bbox PDF của vùng ảnh
       let targetBbox = img.pdfBbox
@@ -490,6 +493,7 @@ export async function extractCleanImagePreview(
       let currentCtm: [number, number, number, number, number, number] = [1, 0, 0, 1, 0, 0]
       const ctmStack: Array<[number, number, number, number, number, number]> = []
       const matchingIds: string[] = []
+      const inlineImages = new Map<string, Record<string, unknown>>()
       let globalCandidate: string | null = null
       let globalOcc = 0
 
@@ -499,7 +503,16 @@ export async function extractCleanImagePreview(
 
         if (fn === OPS_SAVE) {
           ctmStack.push([...currentCtm])
-        } else if (fn === OPS_RESTORE) {
+        } else if (fn === OPS_FORM_BEGIN) {
+          ctmStack.push([...currentCtm])
+          const matrix = Array.isArray(args) ? (args[0] as ArrayLike<number> | null) : null
+          if (matrix && matrix.length >= 6) {
+            currentCtm = multMatrix(
+              Array.from(matrix) as [number, number, number, number, number, number],
+              currentCtm,
+            )
+          }
+        } else if (fn === OPS_RESTORE || fn === OPS_FORM_END) {
           if (ctmStack.length > 0) {
             currentCtm = ctmStack.pop()!
           }
@@ -512,7 +525,12 @@ export async function extractCleanImagePreview(
           }
         } else if (paintImageOps.has(fn)) {
           const rawId = Array.isArray(args) ? args[0] : args
-          const objId = typeof rawId === 'string' ? rawId : String(rawId)
+          let objId = typeof rawId === 'string' ? rawId : String(rawId)
+          if (fn === OPS_INLINE_IMAGE) {
+            // Ảnh inline: dữ liệu nằm ngay trong tham số, không qua page.objs
+            objId = `inline-${i}`
+            inlineImages.set(objId, rawId as Record<string, unknown>)
+          }
 
           if (targetBbox) {
             // Tính ảnh của 4 góc hình vuông đơn vị qua CTM hiện tại
@@ -566,7 +584,7 @@ export async function extractCleanImagePreview(
         return getFallback()
       }
 
-      const rawData = await new Promise<Record<string, unknown> | null>((resolve, reject) => {
+      const rawData = inlineImages.get(targetId) ?? await new Promise<Record<string, unknown> | null>((resolve, reject) => {
         let resolved = false
         try {
           const res = page.objs?.get?.(targetId, (data: unknown) => {
