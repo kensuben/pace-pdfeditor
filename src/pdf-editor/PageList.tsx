@@ -3,6 +3,8 @@ import type * as pdfjs from 'pdfjs-dist'
 import type { Annotation, PageImageRegion, TextRegion, TextStyle, Tool } from '../types'
 import { clamp } from './geometry'
 import { PdfCanvas, type SearchHit } from './PdfCanvas'
+import { PageMarksOverlay } from './PageMarksOverlay'
+import type { PageMarks } from './pageMarks'
 import { FIT_PADDING, fitZoom, pickCurrentPage, anchorScrollDelta, type ClientRectLike } from './viewMath'
 
 export interface PageListProps {
@@ -32,6 +34,7 @@ export interface PageListProps {
   aspectLocked?: boolean
   pageImages?: Record<number, PageImageRegion[]>
   searchHits?: SearchHit[]
+  pageMarks?: PageMarks
 }
 
 interface PageDimensions {
@@ -68,6 +71,7 @@ export function PageList({
   aspectLocked,
   pageImages,
   searchHits,
+  pageMarks,
 }: PageListProps) {
   const localContainerRef = useRef<HTMLDivElement>(null)
   const containerRef = externalContainerRef || localContainerRef
@@ -434,6 +438,9 @@ export function PageList({
               >
                 <span className="page-placeholder-badge">Trang {pageNumber}</span>
               </div>
+            )}
+            {isRendered && pageMarks && (
+              <PageMarksOverlay marks={pageMarks} page={pageNumber} total={pageCount} size={dim} />
             )}
           </div>
         )

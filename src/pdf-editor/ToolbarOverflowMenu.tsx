@@ -10,6 +10,7 @@ import {
   BadgeCheck,
   ScanText,
   BoxSelect,
+  Stamp,
 } from 'lucide-react'
 import type { OverflowGroupId } from './useToolbarLayout'
 
@@ -17,6 +18,7 @@ export interface ToolbarOverflowMenuProps {
   hiddenGroups: OverflowGroupId[]
   onInsertImage: () => void
   onInsertPage: () => void
+  onPageMarks?: () => void
   page: number
   pageCount: number
   onMovePage: (delta: -1 | 1) => void
@@ -46,6 +48,7 @@ export function ToolbarOverflowMenu({
   hiddenGroups,
   onInsertImage,
   onInsertPage,
+  onPageMarks,
   page,
   pageCount,
   onMovePage,
@@ -90,6 +93,14 @@ export function ToolbarOverflowMenu({
       icon: FilePlus2,
       onClick: onInsertPage,
     })
+    if (onPageMarks) {
+      items.push({
+        id: 'page-marks',
+        label: 'Watermark, đầu trang, chân trang',
+        icon: Stamp,
+        onClick: onPageMarks,
+      })
+    }
   }
 
   if (hiddenGroups.includes('page')) {

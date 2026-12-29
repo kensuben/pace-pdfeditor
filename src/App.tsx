@@ -4,7 +4,7 @@ import {
   Highlighter, Image as ImageIcon, Minus, MousePointer2, PenLine,
   Plus, Redo2, RotateCw, Sparkles, Type, Undo2, Upload, LogIn, LogOut, ScanText,
   ImagePlus, FilePlus2, BadgeCheck, Trash2, ArrowUp, ArrowDown,
-  Settings, BoxSelect, Search,
+  Settings, BoxSelect, Search, Stamp,
 } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -46,6 +46,12 @@ import {
   withoutReplacedRegions,
   type FindMatch,
   type SearchHit,
+  applyPageMarks,
+  EMPTY_PAGE_MARKS,
+  hasPageMarks,
+  hasRow,
+  hasWatermark,
+  PageMarksPanel,
 } from './pdf-editor'
 
 // Query version bypasses any previously cached worker response that may have
@@ -138,6 +144,8 @@ function App() {
     return typeof window !== 'undefined' && window.location.hash === '#/word-anonymizer' ? 'word' : 'pdf'
   })
   const [findOpen, setFindOpen] = useState(false)
+  const [pageMarks, setPageMarks] = useState(EMPTY_PAGE_MARKS)
+  const [marksOpen, setMarksOpen] = useState(false)
   const [toolbarEl, setToolbarEl] = useState<HTMLDivElement | null>(null)
   const toolbarLayout = useToolbarLayout(toolbarEl, { isDesktop })
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -387,6 +395,8 @@ function App() {
       setZoom(1)
       setHistory([[]])
       setHistoryIndex(0)
+      setPageMarks(EMPTY_PAGE_MARKS)
+      setMarksOpen(false)
       setSelectedId(null)
       setTextRegions({})
       setPageImages({})
@@ -408,6 +418,7 @@ function App() {
         // Ngoài màn hình PDF thì để nguyên tìm kiếm của trình duyệt
         if (!pdf || viewMode !== 'pdf') return
         e.preventDefault()
+        setMarksOpen(false)
         setFindOpen(true)
         return
       }
@@ -630,8 +641,24 @@ function App() {
       report.warnings.sort((a, b) => a.page - b.page)
     }
 
-    return { bytes: outBytes, report }
-  }, [bytes, annotations])
+    // Vẽ sau bước dò chữ cũ, để chữ ở đầu trang/chân trang không bị nhận nhầm là chữ cũ còn sót
+    return { bytes: await applyPageMarks(outBytes, pageMarks), report }
+  }, [bytes, annotations, pageMarks])
+
+  const closePageMarks = () => {
+    setMarksOpen(false)
+    log('document.page_marks_changed', 'Cập nhật watermark, đầu trang, chân trang', {
+      watermark: hasWatermark(pageMarks),
+      header: hasRow(pageMarks.header),
+      footer: hasRow(pageMarks.footer),
+    })
+  }
+
+  const togglePageMarks = () => {
+    if (marksOpen) return closePageMarks()
+    setFindOpen(false)
+    setMarksOpen(true)
+  }
 
   const exportPdf = async () => {
     if (!bytes || !info) return
@@ -1189,6 +1216,13 @@ function App() {
                 <FilePlus2 />
                 {toolbarLayout.mode === 'full' && 'Chèn trang'}
               </button>
+              <IconButton
+                label="Watermark, đầu trang, chân trang"
+                active={marksOpen || hasPageMarks(pageMarks)}
+                onClick={togglePageMarks}
+              >
+                <Stamp />
+              </IconButton>
             </>
           )}
 
@@ -1261,6 +1295,7 @@ function App() {
             hiddenGroups={toolbarLayout.hiddenGroups}
             onInsertImage={() => imageInput.current?.click()}
             onInsertPage={() => insertPdfInput.current?.click()}
+            onPageMarks={togglePageMarks}
             page={page}
             pageCount={info.pages}
             onMovePage={moveCurrentPage}
@@ -1280,7 +1315,7 @@ function App() {
             onToggleBoundingBoxes={isDesktop ? toggleBoundingBoxes : undefined}
           />
 
-          <IconButton label="Tìm và thay thế (Ctrl+F)" active={findOpen} onClick={() => setFindOpen((o) => !o)}><Search/></IconButton>
+          <IconButton label="Tìm và thay thế (Ctrl+F)" active={findOpen} onClick={() => { if (marksOpen) closePageMarks(); setFindOpen((o) => !o) }}><Search/></IconButton>
           <IconButton label="Xóa đối tượng đã chọn" onClick={deleteSelected} disabled={!selectedId}><Trash2/></IconButton>
           <IconButton label="Undo" onClick={() => { setHistoryIndex(i=>Math.max(0,i-1)); log('edit.undo', 'Hoàn tác thay đổi') }} disabled={!historyIndex}><Undo2/></IconButton>
           <IconButton label="Redo" onClick={() => { setHistoryIndex(i=>Math.min(history.length-1,i+1)); log('edit.redo', 'Làm lại thay đổi') }} disabled={historyIndex===history.length-1}><Redo2/></IconButton>
@@ -1365,8 +1400,10 @@ function App() {
               aspectLocked={aspectLocked}
               pageImages={pageImages}
               searchHits={searchHits}
+              pageMarks={pageMarks}
             />
           </div>
+          {marksOpen && <PageMarksPanel marks={pageMarks} onChange={setPageMarks} onClose={closePageMarks} />}
           {findOpen && <FindReplacePanel state={find} onClose={() => setFindOpen(false)} />}
           {isDesktop && (
             <PropertiesPanel
