@@ -146,8 +146,9 @@ Nguyên tắc:
 | **W-10d** | Sắp lớp: đưa lên/xuống cho mọi annotation (bản xem và file xuất cùng thứ tự); ảnh có sẵn đưa lên trên/xuống dưới toàn bộ nội dung gốc của trang; phím tắt Ctrl+[ / Ctrl+] | W-10c | ✅ Đã merge (PR #89, gồm W-10d2, W-10d3) |
 | **W-10e** | Ảnh trong Form XObject và ảnh inline; sửa lỗi ảnh nằm trong vùng cắt bị mất khi kéo đi; thêm phím `Ctrl+Y` | W-10c | Claude làm trực tiếp (2026-12-29), đã merge (PR #90) |
 | **W-11** | Cuộn liên tục có ảo hoá, thumbnail thật, menu zoom + vừa trang/vừa chiều rộng, xoay trang lưu vào file, đặt lại Undo sau thao tác trang (B12, B13, B15) | W-8, F-12, F-13 | ✅ Đã merge (PR #48, gồm W-11b) |
-| **W-12a** | Tìm & thay thế chữ trong cả tài liệu (`Ctrl+F`), dùng cách xoá chữ gốc của W-6 và khối chữ của W-9. Kèm sửa: Undo xong sửa lại được vùng chữ, số trang hiện tại đúng với trang đang xem | W-9 | Claude làm trực tiếp (2026-12-29), chờ review và merge |
-| W-12b–d | Watermark + header/footer · crop trang · link | W-9 | Đã duyệt (Q-P3) |
+| **W-12a** | Tìm & thay thế chữ trong cả tài liệu (`Ctrl+F`), dùng cách xoá chữ gốc của W-6 và khối chữ của W-9. Kèm sửa: Undo xong sửa lại được vùng chữ, số trang hiện tại đúng với trang đang xem | W-9 | Claude làm trực tiếp (2026-12-29), đã merge (PR #91) |
+| **W-12b** | Watermark + đầu trang/chân trang cho cả tài liệu, xem trước trên trang, ghi vào file khi xuất (sau bước dò chữ cũ còn sót) | W-9 | Claude làm trực tiếp (2026-12-29), chờ review và merge |
+| W-12c–d | Crop trang · link | W-9 | Đã duyệt (Q-P3) |
 | — | Cập nhật trang hướng dẫn `/huong-dan/` | Sau W-9, W-10 | Claude tự làm, chụp ảnh với dữ liệu giả |
 
 Ước lượng độ khó (tương đối, **không phải cam kết thời gian**): W-6 thấp · W-7 cao · W-8 trung bình · W-9 cao · W-10 trung bình–cao · W-11 trung bình.

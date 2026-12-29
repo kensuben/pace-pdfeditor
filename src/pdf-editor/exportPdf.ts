@@ -77,7 +77,7 @@ const exportFontUrls: Record<'Be Vietnam Pro' | 'Arimo' | 'Tinos', Record<'regul
   },
 }
 
-const defaultLoadFontBytes = async (family: string, variant: string): Promise<ArrayBuffer> => {
+export const defaultLoadFontBytes = async (family: string, variant: string): Promise<ArrayBuffer> => {
   const fontUrl = exportFontUrls[family as keyof typeof exportFontUrls]?.[variant as 'regular' | 'italic' | 'bold' | 'bolditalic']
   if (!fontUrl) throw new Error(`FONT_LOAD_FAILED: Font url not found for ${family} ${variant}`)
   const response = await fetch(fontUrl)
