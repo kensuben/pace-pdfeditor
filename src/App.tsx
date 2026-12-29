@@ -4,7 +4,7 @@ import {
   Highlighter, Image as ImageIcon, Minus, MousePointer2, PenLine,
   Plus, Redo2, RotateCw, Sparkles, Type, Undo2, Upload, LogIn, LogOut, ScanText,
   ImagePlus, FilePlus2, BadgeCheck, Trash2, ArrowUp, ArrowDown,
-  Settings, BoxSelect, Search, Stamp, Crop,
+  Settings, BoxSelect, Search, Stamp, Crop, Link2,
 } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -57,6 +57,9 @@ import {
   type CropScope,
   NO_CROP,
   remapAnnotationsOnCrop,
+  LinkPanel,
+  readPageLinks,
+  type PageLink,
 } from './pdf-editor'
 
 // Query version bypasses any previously cached worker response that may have
@@ -149,6 +152,9 @@ function App() {
     return typeof window !== 'undefined' && window.location.hash === '#/word-anonymizer' ? 'word' : 'pdf'
   })
   const [panel, setPanel] = useState<'find' | 'marks' | 'crop' | null>(null)
+  const [pageLinks, setPageLinks] = useState<{ bytes: Uint8Array; links: PageLink[] } | null>(null)
+  /** Liên kết mới vẽ hoặc có sẵn trong PDF đang mở để sửa, chưa ghi vào lịch sử. */
+  const [linkDraft, setLinkDraft] = useState<Annotation | null>(null)
   const [cropInsets, setCropInsets] = useState(NO_CROP)
   const [cropPage, setCropPage] = useState(1)
   const [cropScope, setCropScope] = useState<CropScope>('current')
@@ -262,7 +268,7 @@ function App() {
         ? annotations.map((annotation) =>
             annotation.id === selectedId ? { ...annotation, text: '' } : annotation
           )
-        : removed.sourceImage
+        : removed.sourceImage || removed.sourceLink
           ? annotations.map((annotation) =>
               annotation.id === selectedId ? { ...annotation, deleted: true } : annotation
             )
@@ -290,6 +296,7 @@ function App() {
   }, [annotations, commit, selectedId])
 
   const selectAnnotation = useCallback((id: string | null) => {
+    setLinkDraft(null)
     setSelectedId(id)
     const selected = annotations.find((a) => a.id === id)
     setAspectLocked(defaultAspectLockedForType(selected?.type))
@@ -409,6 +416,7 @@ function App() {
       setTextRegions({})
       setPageImages({})
       setBytesVersion((v) => v + 1)
+      setLinkDraft(null)
       setSidebar(window.innerWidth > SIDEBAR_OVERLAY_MAX_WIDTH)
       log('document.opened', 'Mở tài liệu PDF', { fileExt: 'pdf', fileSize: file.size, pageCount: loaded.numPages }, 'success')
     } catch (error) {
@@ -426,6 +434,8 @@ function App() {
         // Ngoài màn hình PDF thì để nguyên tìm kiếm của trình duyệt
         if (!pdf || viewMode !== 'pdf') return
         e.preventDefault()
+        setLinkDraft(null)
+        setTool((current) => (current === 'link' ? 'select' : current))
         setPanel('find')
         return
       }
@@ -612,6 +622,46 @@ function App() {
     })()
   }, [bytes, loadPageStyles])
 
+  useEffect(() => {
+    if (tool !== 'link' || !bytes || pageLinks?.bytes === bytes) return
+    let cancelled = false
+    PDFDocument.load(bytes)
+      .then((doc) => {
+        if (!cancelled) setPageLinks({ bytes, links: readPageLinks(doc) })
+      })
+      .catch((error) => console.warn('readPageLinks failed:', error))
+    return () => {
+      cancelled = true
+    }
+  }, [tool, bytes, pageLinks])
+
+  const changeTool = (next: Tool) => {
+    if (tool === 'link' || next === 'link') selectAnnotation(null)
+    setTool(next)
+  }
+
+  const toggleLinkTool = () => {
+    if (panel) togglePanel(panel)
+    changeTool(tool === 'link' ? 'select' : 'link')
+  }
+
+  const editingLink =
+    tool === 'link'
+      ? linkDraft ?? annotations.find((a) => a.id === selectedId && a.type === 'link') ?? null
+      : null
+
+  const saveLink = (updated: Annotation) => {
+    const exists = annotations.some((a) => a.id === updated.id)
+    const isNew = !exists && !updated.sourceLink
+    // Không ghi địa chỉ liên kết vào nhật ký
+    commit(exists ? annotations.map((a) => (a.id === updated.id ? updated : a)) : [...annotations, updated], {
+      action: updated.deleted ? 'link.deleted' : isNew ? 'link.added' : 'link.updated',
+      description: updated.deleted ? 'Xoá liên kết' : isNew ? 'Thêm liên kết' : 'Sửa liên kết',
+      metadata: { page: updated.page },
+    })
+    selectAnnotation(null)
+  }
+
   const buildPdfBytes = useCallback(async () => {
     if (!bytes) throw new Error('Chưa có tài liệu để xử lý.')
     let { bytes: outBytes, report } = await buildEditedPdfWithReport(bytes, annotations)
@@ -663,6 +713,7 @@ function App() {
 
   const togglePanel = (next: 'find' | 'marks' | 'crop') => {
     if (panel === 'marks') closePageMarks()
+    if (tool === 'link') changeTool('select')
     setCropInsets(NO_CROP)
     setCropPage(page)
     setPanel(panel === next ? null : next)
@@ -767,7 +818,7 @@ function App() {
       setBytes(merged);setPdf(loaded);setInfo({...info,size:merged.byteLength,pages:loaded.numPages})
       setHistory(newHistory);setHistoryIndex(newHistoryIndex)
       setTextRegions({})
-      setPageImages({});setPage(page+1);setBytesVersion((v)=>v+1)
+      setPageImages({});setPage(page+1);setBytesVersion((v) => v + 1);setLinkDraft(null)
       showStatusNotice('Thao tác trang không hoàn tác được')
       log('pages.inserted', 'Chèn trang từ PDF khác', { afterPage: page, insertedPages: count, fileExt: 'pdf' })
     }catch(error){console.error(error);alert(`Không thể chèn trang PDF.\n\n${error instanceof Error?error.message:String(error)}`)}finally{setBusy(false)}
@@ -785,7 +836,7 @@ function App() {
       const updatedAnnotations = remapAnnotationsOnMove(annotations, fromPage, toPage)
       const { history: newHistory, historyIndex: newHistoryIndex } = resetHistoryOnPageOp(updatedAnnotations)
       setBytes(updatedBytes);setPdf(loaded);setInfo({...info,size:updatedBytes.byteLength});setTextRegions({});setPage(toPage);setSelectedId(null)
-      setHistory(newHistory);setHistoryIndex(newHistoryIndex);setBytesVersion((v)=>v+1)
+      setHistory(newHistory);setHistoryIndex(newHistoryIndex);setBytesVersion((v) => v + 1);setLinkDraft(null)
       showStatusNotice('Thao tác trang không hoàn tác được')
       log('page.moved', direction < 0 ? 'Di chuyển trang lên' : 'Di chuyển trang xuống', { from: fromPage, to: toPage })
     }catch(error){console.error(error);alert(`Không thể di chuyển trang.\n\n${error instanceof Error?error.message:String(error)}`)}finally{setBusy(false)}
@@ -803,7 +854,7 @@ function App() {
       const nextPage=Math.min(page,loaded.numPages)
       const { history: newHistory, historyIndex: newHistoryIndex } = resetHistoryOnPageOp(updatedAnnotations)
       setBytes(updatedBytes);setPdf(loaded);setInfo({...info,size:updatedBytes.byteLength,pages:loaded.numPages});setTextRegions({});setPage(nextPage);setSelectedId(null)
-      setHistory(newHistory);setHistoryIndex(newHistoryIndex);setBytesVersion((v)=>v+1)
+      setHistory(newHistory);setHistoryIndex(newHistoryIndex);setBytesVersion((v) => v + 1);setLinkDraft(null)
       showStatusNotice('Thao tác trang không hoàn tác được')
       log('page.deleted', 'Xóa trang PDF', { page, remainingPages: loaded.numPages })
     }catch(error){console.error(error);alert(`Không thể xóa trang.\n\n${error instanceof Error?error.message:String(error)}`)}finally{setBusy(false)}
@@ -835,6 +886,7 @@ function App() {
       setPageImages({})
       setSelectedId(null)
       setBytesVersion((v) => v + 1)
+      setLinkDraft(null)
       showStatusNotice('Thao tác trang không hoàn tác được')
       log('page.rotated', 'Xoay trang', { page, angle: 90 })
     } catch (error) {
@@ -868,6 +920,7 @@ function App() {
       setSelectedId(null)
       setCropInsets(NO_CROP)
       setBytesVersion((v) => v + 1)
+      setLinkDraft(null)
       showStatusNotice(
         restore
           ? 'Đã hiện lại toàn trang'
@@ -942,6 +995,11 @@ function App() {
   })
 
   const searchHits = useMemo(() => {
+    // Mượn khung tô của kết quả tìm kiếm để chỉ ra liên kết đang nhập đích
+    if (linkDraft) {
+      const { id, page: linkPage, x, y, width, height } = linkDraft
+      return [{ key: id, page: linkPage, x, y, width, height, active: true }]
+    }
     const hits = new Map<string, SearchHit>()
     for (const m of find.matches) {
       const active = m.targetKey === find.activeMatch?.targetKey
@@ -949,7 +1007,7 @@ function App() {
       hits.set(m.targetKey, { key: m.targetKey, page: m.page, x, y, width, height, active })
     }
     return Array.from(hits.values())
-  }, [find.matches, find.activeMatch])
+  }, [find.matches, find.activeMatch, linkDraft])
 
   const scanCurrentPage = async () => {
     if (!pdf || ocrBusy) return
@@ -1235,7 +1293,7 @@ function App() {
       <section className="editor">
         <div ref={setToolbarEl} className="toolbar">
           <div className="tool-group">
-            {([['select',MousePointer2,'Chọn'],['text',Type,'Thêm chữ'],['highlight',Highlighter,'Đánh dấu'],['draw',PenLine,'Vẽ'],['signature',ImageIcon,'Chữ ký']] as const).map(([id,Icon,label]) => <button key={id} className={`tool ${tool===id?'active':''}`} onClick={() => setTool(id)}><Icon/><span>{label}</span></button>)}
+            {([['select',MousePointer2,'Chọn'],['text',Type,'Thêm chữ'],['highlight',Highlighter,'Đánh dấu'],['draw',PenLine,'Vẽ'],['signature',ImageIcon,'Chữ ký']] as const).map(([id,Icon,label]) => <button key={id} className={`tool ${tool===id?'active':''}`} onClick={() => changeTool(id)}><Icon/><span>{label}</span></button>)}
           </div>
           <div className="divider"/>
           <div className="colors">{COLORS.map((c) => <button key={c} aria-label={`Color ${c}`} className={color===c?'active':''} style={{background:c}} onClick={() => {setColor(c);if(tool==='text'||selectedText)changeTextStyle({color:c})}}/>)}</div>
@@ -1261,6 +1319,13 @@ function App() {
                 <FilePlus2 />
                 {toolbarLayout.mode === 'full' && 'Chèn trang'}
               </button>
+              <IconButton
+                label="Liên kết"
+                active={tool === 'link'}
+                onClick={toggleLinkTool}
+              >
+                <Link2 />
+              </IconButton>
               <IconButton
                 label="Watermark, đầu trang, chân trang"
                 active={panel === 'marks' || hasPageMarks(pageMarks)}
@@ -1343,6 +1408,7 @@ function App() {
             hiddenGroups={toolbarLayout.hiddenGroups}
             onInsertImage={() => imageInput.current?.click()}
             onInsertPage={() => insertPdfInput.current?.click()}
+            onLinkTool={toggleLinkTool}
             onPageMarks={() => togglePanel('marks')}
             page={page}
             pageCount={info.pages}
@@ -1396,6 +1462,10 @@ function App() {
               selectedId={selectedId}
               onSelect={selectAnnotation}
               onAdd={(a) => {
+                if (a.type === 'link') {
+                  setLinkDraft(a)
+                  return
+                }
                 const next = a.type === 'text' ? { ...a, ...textStyle } : a
                 commit([...annotations, next], {
                   action: 'annotation.added',
@@ -1449,6 +1519,14 @@ function App() {
               aspectLocked={aspectLocked}
               pageImages={pageImages}
               searchHits={searchHits}
+              pageLinks={pageLinks?.bytes === bytes ? pageLinks?.links : undefined}
+              onSelectLink={({ index, target, ...box }) => {
+                selectAnnotation(null)
+                setLinkDraft({
+                  ...box, id: crypto.randomUUID(), type: 'link', color: '#1570ef', opacity: 1,
+                  link: target, sourceLink: { index },
+                })
+              }}
               pageMarks={pageMarks}
               crop={
                 panel === 'crop'
@@ -1461,6 +1539,19 @@ function App() {
               }
             />
           </div>
+          {editingLink && (
+            <LinkPanel
+              key={editingLink.id}
+              target={editingLink.link}
+              pageCount={info.pages}
+              onSave={(link) => saveLink({ ...editingLink, link })}
+              onDelete={() => {
+                if (editingLink.sourceLink) saveLink({ ...editingLink, deleted: true })
+                else deleteSelected()
+              }}
+              onClose={() => selectAnnotation(null)}
+            />
+          )}
           {panel === 'marks' && <PageMarksPanel marks={pageMarks} onChange={setPageMarks} onClose={closePageMarks} />}
           {panel === 'find' && <FindReplacePanel state={find} onClose={() => setPanel(null)} />}
           {panel === 'crop' && (

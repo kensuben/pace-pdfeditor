@@ -7,6 +7,7 @@ import { PageMarksOverlay } from './PageMarksOverlay'
 import { CropOverlay } from './CropOverlay'
 import type { CropInsets } from './pageCrop'
 import type { PageMarks } from './pageMarks'
+import type { PageLink } from './links'
 import { FIT_PADDING, fitZoom, pickCurrentPage, anchorScrollDelta, type ClientRectLike } from './viewMath'
 
 export interface PageListProps {
@@ -36,6 +37,8 @@ export interface PageListProps {
   aspectLocked?: boolean
   pageImages?: Record<number, PageImageRegion[]>
   searchHits?: SearchHit[]
+  pageLinks?: PageLink[]
+  onSelectLink?: (link: PageLink) => void
   pageMarks?: PageMarks
   /** Khung cắt đang chỉnh; bỏ trống `page` là áp dụng cho mọi trang. */
   crop?: { page?: number; insets: CropInsets; onChange: (insets: CropInsets) => void }
@@ -75,6 +78,8 @@ export function PageList({
   aspectLocked,
   pageImages,
   searchHits,
+  pageLinks,
+  onSelectLink,
   pageMarks,
   crop,
 }: PageListProps) {
@@ -432,6 +437,8 @@ export function PageList({
                 aspectLocked={aspectLocked}
                 pageImages={pageImages?.[pageNumber] || []}
                 searchHits={searchHits?.filter((hit) => hit.page === pageNumber)}
+                pageLinks={pageLinks?.filter((link) => link.page === pageNumber)}
+                onSelectLink={onSelectLink}
               />
             ) : (
               <div

@@ -1,0 +1,33 @@
+.link-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.link-error {
+  margin: 0;
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Chỉ bắt chuột khi đang dùng công cụ Liên kết, để không chắn việc sửa chữ bên dưới */
+.link-box {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px dashed #1570ef;
+  background: rgba(21, 112, 239, 0.06);
+  pointer-events: none;
+}
+
+.tool-link .link-box {
+  border-style: solid;
+  background: rgba(21, 112, 239, 0.16);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.tool-link .link-box:hover {
+  background: rgba(21, 112, 239, 0.28);
+}

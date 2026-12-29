@@ -12,6 +12,7 @@ import {
   BoxSelect,
   Stamp,
   Crop,
+  Link2,
 } from 'lucide-react'
 import type { OverflowGroupId } from './useToolbarLayout'
 
@@ -20,6 +21,7 @@ export interface ToolbarOverflowMenuProps {
   onInsertImage: () => void
   onInsertPage: () => void
   onPageMarks?: () => void
+  onLinkTool?: () => void
   page: number
   pageCount: number
   onMovePage: (delta: -1 | 1) => void
@@ -51,6 +53,7 @@ export function ToolbarOverflowMenu({
   onInsertImage,
   onInsertPage,
   onPageMarks,
+  onLinkTool,
   page,
   pageCount,
   onMovePage,
@@ -96,6 +99,14 @@ export function ToolbarOverflowMenu({
       icon: FilePlus2,
       onClick: onInsertPage,
     })
+    if (onLinkTool) {
+      items.push({
+        id: 'link-tool',
+        label: 'Liên kết',
+        icon: Link2,
+        onClick: onLinkTool,
+      })
+    }
     if (onPageMarks) {
       items.push({
         id: 'page-marks',

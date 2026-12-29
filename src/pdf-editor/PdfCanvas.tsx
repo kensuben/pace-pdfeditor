@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type * as pdfjs from 'pdfjs-dist'
-import type { Annotation, PageImageRegion, Point, TextRegion, TextStyle, Tool } from '../types'
+import type { Annotation, LinkTarget, PageImageRegion, Point, TextRegion, TextStyle, Tool } from '../types'
 import { clamp, uid } from './geometry'
 import { extractPageRegions } from './textExtraction'
 import { cssFontStack } from './fonts'
+import type { PageLink } from './links'
+import './links.css'
 import { SelectionFrame } from './selection/SelectionFrame'
 import { getBounds, moveBy, nudgeDelta } from './selection/geometry'
 import { useDesktopEditor } from './useDesktopEditor'
@@ -39,6 +41,9 @@ export interface PdfCanvasProps {
   aspectLocked?: boolean
   pageImages?: PageImageRegion[]
   searchHits?: SearchHit[]
+  /** Liên kết có sẵn trong PDF; chỉ hiện khi dùng công cụ Liên kết. */
+  pageLinks?: PageLink[]
+  onSelectLink?: (link: PageLink) => void
 }
 
 /** Khối chữ có kết quả tìm kiếm, toạ độ chuẩn hoá theo trang. */
@@ -51,6 +56,16 @@ export interface SearchHit {
   height: number
   active: boolean
 }
+
+const boxStyle = (b: { x: number; y: number; width: number; height: number }) => ({
+  left: `${b.x * 100}%`,
+  top: `${b.y * 100}%`,
+  width: `${b.width * 100}%`,
+  height: `${b.height * 100}%`,
+})
+
+const linkTitle = (target: LinkTarget) =>
+  target.kind === 'url' ? target.url : target.kind === 'page' ? `Tới trang ${target.page}` : 'Liên kết loại khác'
 
 export function PdfCanvas({
   pdf,
@@ -74,6 +89,8 @@ export function PdfCanvas({
   aspectLocked,
   pageImages = [],
   searchHits,
+  pageLinks,
+  onSelectLink,
 }: PdfCanvasProps) {
   const isDesktop = useDesktopEditor()
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -218,6 +235,7 @@ export function PdfCanvas({
       if (e.target === e.currentTarget) onSelect(null)
       return
     }
+    if (tool === 'link') onSelect(null)
     e.currentTarget.setPointerCapture(e.pointerId)
     setDraft([pointFromEvent(e)])
   }
@@ -230,6 +248,11 @@ export function PdfCanvas({
     if (!draft.length) return
     const end = pointFromEvent(e),
       start = draft[0]
+    // Bấm mà không kéo thì chỉ là bỏ chọn, không tạo liên kết
+    if (tool === 'link' && (Math.abs(end.x - start.x) < 0.01 || Math.abs(end.y - start.y) < 0.005)) {
+      setDraft([])
+      return
+    }
     const x = Math.min(start.x, end.x),
       y = Math.min(start.y, end.y)
     const width = Math.max(Math.abs(end.x - start.x), tool === 'text' ? 0.22 : 0.03)
@@ -531,9 +554,41 @@ export function PdfCanvas({
               />
             )
           })}
+        {tool === 'link' &&
+          pageLinks?.map((link) => {
+            if (annotations.some((a) => a.sourceLink?.index === link.index)) return null
+            return (
+              <button
+                key={`link-${link.index}`}
+                type="button"
+                className="link-box"
+                aria-label="Sửa liên kết có sẵn"
+                title={linkTitle(link.target)}
+                style={{ ...boxStyle(link), zIndex: 19 }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => onSelectLink?.(link)}
+              />
+            )
+          })}
         {annotations.map((a, index) => {
           const display = preview && preview.id === a.id ? preview : a
           const zIndex = 20 + index
+          if (a.type === 'link') {
+            if (a.deleted) return null
+            return (
+              <button
+                key={a.id}
+                type="button"
+                className="link-box"
+                tabIndex={tool === 'link' ? 0 : -1}
+                aria-label="Sửa liên kết"
+                title={a.link && linkTitle(a.link)}
+                style={{ ...boxStyle(display), zIndex }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => onSelect(a.id)}
+              />
+            )
+          }
           const isBottomInPlace = isBottomLayerInPlace(display)
           return display.points ? (
             <svg
@@ -845,7 +900,7 @@ export function PdfCanvas({
             />
           )
         })()}
-        {draft.length > 1 && tool === 'text' && (() => {
+        {draft.length > 1 && (tool === 'text' || tool === 'link') && (() => {
           const r = draftRect(draft[0], draft[draft.length - 1])
           return (
             <div
