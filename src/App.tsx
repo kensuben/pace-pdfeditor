@@ -416,10 +416,15 @@ function App() {
         handleFitWidth()
         return
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      const shortcut = e.key.toLowerCase()
+      const isRedo = shortcut === 'y' || (shortcut === 'z' && e.shiftKey)
+      if ((e.ctrlKey || e.metaKey) && (shortcut === 'z' || shortcut === 'y')) {
+        // Đang gõ chữ trong ô nhiều dòng thì để trình duyệt hoàn tác phần vừa gõ
+        if (e.target instanceof HTMLTextAreaElement) return
         e.preventDefault()
-        if (e.shiftKey) setHistoryIndex((i) => Math.min(history.length - 1, i + 1))
+        if (isRedo) setHistoryIndex((i) => Math.min(history.length - 1, i + 1))
         else setHistoryIndex((i) => Math.max(0, i - 1))
+        return
       }
       if (
         (e.ctrlKey || e.metaKey) &&
