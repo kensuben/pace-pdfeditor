@@ -1,5 +1,6 @@
 import { PDFDocument, degrees } from 'pdf-lib'
 import type { Annotation } from '../types'
+import { remapLinkTargets } from './links'
 
 export async function rotatePage(
   bytes: Uint8Array,
@@ -53,7 +54,10 @@ export function remapAnnotationsOnInsert(
   afterPage: number,
   insertedCount: number,
 ): Annotation[] {
-  return annotations.map((a) => (a.page > afterPage ? { ...a, page: a.page + insertedCount } : a))
+  const shift = (page: number) => (page > afterPage ? page + insertedCount : page)
+  return remapLinkTargets(annotations, shift).map((a) =>
+    a.page > afterPage ? { ...a, page: shift(a.page) } : a,
+  )
 }
 
 export function remapAnnotationsOnMove(
@@ -61,7 +65,8 @@ export function remapAnnotationsOnMove(
   fromPage: number,
   toPage: number,
 ): Annotation[] {
-  return annotations.map((annotation) =>
+  const swap = (page: number) => (page === fromPage ? toPage : page === toPage ? fromPage : page)
+  return remapLinkTargets(annotations, swap).map((annotation) =>
     annotation.page === fromPage
       ? { ...annotation, page: toPage }
       : annotation.page === toPage
@@ -74,7 +79,9 @@ export function remapAnnotationsOnDelete(
   annotations: Annotation[],
   deletedPage: number,
 ): Annotation[] {
-  return annotations
+  const shift = (page: number) =>
+    page === deletedPage ? null : page > deletedPage ? page - 1 : page
+  return remapLinkTargets(annotations, shift)
     .filter((annotation) => annotation.page !== deletedPage)
     .map((annotation) => (annotation.page > deletedPage ? { ...annotation, page: annotation.page - 1 } : annotation))
 }

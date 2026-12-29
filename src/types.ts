@@ -1,4 +1,7 @@
-export type Tool = 'select' | 'text' | 'highlight' | 'draw' | 'signature'
+export type Tool = 'select' | 'text' | 'highlight' | 'draw' | 'signature' | 'link'
+
+/** Đích của liên kết; `other` là loại có sẵn trong file mà app không đọc được. */
+export type LinkTarget = { kind: 'url'; url: string } | { kind: 'page'; page: number } | { kind: 'other' }
 
 export type Point = { x: number; y: number }
 
@@ -82,6 +85,9 @@ export type Annotation = {
   replacementDataUrl?: string
   imageCrop?: { left: number; top: number; right: number; bottom: number }
   pageLayer?: 'original' | 'top' | 'bottom'
+  link?: LinkTarget
+  /** Liên kết có sẵn trong PDF mà mục này thay thế. */
+  sourceLink?: { index: number }
 }
 
 export type TextStyle = Pick<Annotation, 'fontFamily' | 'fontSize' | 'bold' | 'italic' | 'underline' | 'align' | 'color'>

@@ -32,6 +32,7 @@ import { hexToRgb01 } from './geometry'
 import { resolveExportFontFamily } from './fonts'
 import { getPageView, viewSizePt, viewToPdf } from './pageGeometry'
 import { croppedImageMatrix } from './imagePlacement'
+import { applyLinkEdits } from './links'
 import { removeTextInRegions, pagesWithRemainingText } from './engine/textRemoval'
 import { applyImageEdits, type ImageEdit } from './engine/imageTransform'
 import { pageHasXObject, promoteNestedImages } from './engine/promoteImages'
@@ -746,6 +747,8 @@ export async function buildEditedPdfWithReport(
       }
     }
   }
+
+  applyLinkEdits(doc, annotations)
 
   const outBytes = new Uint8Array(await doc.save())
   return {

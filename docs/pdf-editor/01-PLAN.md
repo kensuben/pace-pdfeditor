@@ -148,8 +148,8 @@ Nguyên tắc:
 | **W-11** | Cuộn liên tục có ảo hoá, thumbnail thật, menu zoom + vừa trang/vừa chiều rộng, xoay trang lưu vào file, đặt lại Undo sau thao tác trang (B12, B13, B15) | W-8, F-12, F-13 | ✅ Đã merge (PR #48, gồm W-11b) |
 | **W-12a** | Tìm & thay thế chữ trong cả tài liệu (`Ctrl+F`), dùng cách xoá chữ gốc của W-6 và khối chữ của W-9. Kèm sửa: Undo xong sửa lại được vùng chữ, số trang hiện tại đúng với trang đang xem | W-9 | Claude làm trực tiếp (2026-12-29), đã merge (PR #91) |
 | **W-12b** | Watermark + đầu trang/chân trang cho cả tài liệu, xem trước trên trang, ghi vào file khi xuất (sau bước dò chữ cũ còn sót) | W-9 | Claude làm trực tiếp (2026-12-29), đã merge (PR #92) |
-| **W-12c** | Cắt trang bằng khung hiển thị (CropBox), một trang hoặc mọi trang, hiện lại được; nội dung ngoài khung không bị xoá | W-9 | Claude làm trực tiếp (2026-12-29), chờ review và merge |
-| W-12d | Link | W-9 | Đã duyệt (Q-P3) |
+| **W-12c** | Cắt trang bằng khung hiển thị (CropBox), một trang hoặc mọi trang, hiện lại được; nội dung ngoài khung không bị xoá | W-9 | Claude làm trực tiếp (2026-12-29), đã merge (PR #93) |
+| **W-12d** | Thêm, sửa, xoá liên kết (web, email, điện thoại, trang trong tài liệu), gồm liên kết có sẵn trong PDF; chặn `javascript:`, `file:` | W-9 | Claude làm trực tiếp (2026-12-29), chờ review và merge |
 | — | Cập nhật trang hướng dẫn `/huong-dan/` | Sau W-9, W-10 | Claude tự làm, chụp ảnh với dữ liệu giả |
 
 Ước lượng độ khó (tương đối, **không phải cam kết thời gian**): W-6 thấp · W-7 cao · W-8 trung bình · W-9 cao · W-10 trung bình–cao · W-11 trung bình.
