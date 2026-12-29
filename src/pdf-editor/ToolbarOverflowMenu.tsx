@@ -11,6 +11,7 @@ import {
   ScanText,
   BoxSelect,
   Stamp,
+  Crop,
 } from 'lucide-react'
 import type { OverflowGroupId } from './useToolbarLayout'
 
@@ -23,6 +24,7 @@ export interface ToolbarOverflowMenuProps {
   pageCount: number
   onMovePage: (delta: -1 | 1) => void
   onRotatePage: () => void
+  onCropPage?: () => void
   canRotate: boolean
   rotateLabel: string
   onDeletePage: () => void
@@ -53,6 +55,7 @@ export function ToolbarOverflowMenu({
   pageCount,
   onMovePage,
   onRotatePage,
+  onCropPage,
   canRotate,
   rotateLabel,
   onDeletePage,
@@ -126,6 +129,14 @@ export function ToolbarOverflowMenu({
       title: rotateLabel,
       onClick: onRotatePage,
     })
+    if (onCropPage) {
+      items.push({
+        id: 'crop-page',
+        label: 'Cắt trang',
+        icon: Crop,
+        onClick: onCropPage,
+      })
+    }
     items.push({
       id: 'delete-page',
       label: 'Xóa trang hiện tại',

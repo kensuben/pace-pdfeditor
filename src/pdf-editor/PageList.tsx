@@ -4,6 +4,8 @@ import type { Annotation, PageImageRegion, TextRegion, TextStyle, Tool } from '.
 import { clamp } from './geometry'
 import { PdfCanvas, type SearchHit } from './PdfCanvas'
 import { PageMarksOverlay } from './PageMarksOverlay'
+import { CropOverlay } from './CropOverlay'
+import type { CropInsets } from './pageCrop'
 import type { PageMarks } from './pageMarks'
 import { FIT_PADDING, fitZoom, pickCurrentPage, anchorScrollDelta, type ClientRectLike } from './viewMath'
 
@@ -35,6 +37,8 @@ export interface PageListProps {
   pageImages?: Record<number, PageImageRegion[]>
   searchHits?: SearchHit[]
   pageMarks?: PageMarks
+  /** Khung cắt đang chỉnh; bỏ trống `page` là áp dụng cho mọi trang. */
+  crop?: { page?: number; insets: CropInsets; onChange: (insets: CropInsets) => void }
 }
 
 interface PageDimensions {
@@ -72,6 +76,7 @@ export function PageList({
   pageImages,
   searchHits,
   pageMarks,
+  crop,
 }: PageListProps) {
   const localContainerRef = useRef<HTMLDivElement>(null)
   const containerRef = externalContainerRef || localContainerRef
@@ -438,6 +443,9 @@ export function PageList({
               >
                 <span className="page-placeholder-badge">Trang {pageNumber}</span>
               </div>
+            )}
+            {isRendered && crop && (crop.page ?? pageNumber) === pageNumber && (
+              <CropOverlay insets={crop.insets} onChange={crop.onChange} />
             )}
             {isRendered && pageMarks && (
               <PageMarksOverlay marks={pageMarks} page={pageNumber} total={pageCount} size={dim} />
