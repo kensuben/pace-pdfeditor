@@ -480,3 +480,14 @@ export function groupLinesIntoBlocks(
 
   return result
 }
+
+/** Đọc các khối chữ của một trang; dùng chung cho màn hình sửa và cho tìm kiếm để hai bên luôn khớp nhau. */
+export async function extractPageRegions(
+  page: pdfjs.PDFPageProxy,
+  pageNumber: number,
+): Promise<TextRegion[]> {
+  const viewport = page.getViewport({ scale: 1 })
+  const content = await page.getTextContent()
+  const lines = groupTextItemsIntoLines(content.items, content.styles, viewport, pageNumber)
+  return groupLinesIntoBlocks(lines, viewport, pageNumber)
+}

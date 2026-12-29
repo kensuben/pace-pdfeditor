@@ -4,7 +4,7 @@ import {
   Highlighter, Image as ImageIcon, Minus, MousePointer2, PenLine,
   Plus, Redo2, RotateCw, Sparkles, Type, Undo2, Upload, LogIn, LogOut, ScanText,
   ImagePlus, FilePlus2, BadgeCheck, Trash2, ArrowUp, ArrowDown,
-  Settings, BoxSelect,
+  Settings, BoxSelect, Search,
 } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -41,6 +41,11 @@ import {
   pdfToView,
   reorderAnnotations,
   type LayerAction,
+  FindReplacePanel,
+  useFindReplace,
+  withoutReplacedRegions,
+  type FindMatch,
+  type SearchHit,
 } from './pdf-editor'
 
 // Query version bypasses any previously cached worker response that may have
@@ -132,6 +137,7 @@ function App() {
   const [viewMode, setViewMode] = useState<'pdf' | 'word'>(() => {
     return typeof window !== 'undefined' && window.location.hash === '#/word-anonymizer' ? 'word' : 'pdf'
   })
+  const [findOpen, setFindOpen] = useState(false)
   const [toolbarEl, setToolbarEl] = useState<HTMLDivElement | null>(null)
   const toolbarLayout = useToolbarLayout(toolbarEl, { isDesktop })
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -398,6 +404,13 @@ function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        // Ngoài màn hình PDF thì để nguyên tìm kiếm của trình duyệt
+        if (!pdf || viewMode !== 'pdf') return
+        e.preventDefault()
+        setFindOpen(true)
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
         e.preventDefault()
         const nextZ = clamp(Math.round((zoom + 0.1) * 100) / 100, 0.25, 4)
@@ -449,7 +462,7 @@ function App() {
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) { e.preventDefault();deleteSelected() }
     }
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key)
-  }, [deleteSelected, history.length, selectedId, zoom, log, handleFitWidth, handleReorder])
+  }, [deleteSelected, history.length, selectedId, zoom, log, handleFitWidth, handleReorder, pdf, viewMode])
 
   const selectedText = useMemo(()=>annotations.find((a)=>a.id===selectedId&&a.type==='text'),[annotations,selectedId])
   const styleProbeCacheRef = useRef<{
@@ -464,6 +477,32 @@ function App() {
     imageProbes: new Map(),
   })
 
+  const loadPageStyles = useCallback(async (targetPage: number) => {
+    if (!bytes) return null
+    const cache = styleProbeCacheRef.current
+    if (cache.bytes !== bytes) {
+      cache.bytes = bytes
+      cache.doc = null
+      cache.probes.clear()
+      cache.imageProbes.clear()
+    }
+    if (!cache.doc) {
+      const loaded = await PDFDocument.load(bytes)
+      // Hai lượt gọi song song phải dùng chung một bản, vì bước dò ảnh viết lại nội dung trang
+      if (cache.bytes !== bytes) return null
+      cache.doc ??= loaded
+    }
+    const doc = cache.doc
+    const pageIndex = targetPage - 1
+    if (pageIndex < 0 || pageIndex >= doc.getPageCount()) return null
+    let probes = cache.probes.get(targetPage)
+    if (!probes) {
+      probes = probeTextStyles(doc, pageIndex)
+      cache.probes.set(targetPage, probes)
+    }
+    return { doc, probes, view: getPageView(doc.getPage(pageIndex)) }
+  }, [bytes])
+
   const handleTextRegions = useCallback((targetPage: number, regions: TextRegion[]) => {
     setTextRegions((current) => ({
       ...current,
@@ -474,32 +513,17 @@ function App() {
 
     ;(async () => {
       try {
+        const styles = await loadPageStyles(targetPage)
+        if (!styles) return
+        const { doc, probes, view } = styles
         const cache = styleProbeCacheRef.current
-        if (cache.bytes !== bytes) {
-          cache.bytes = bytes
-          cache.doc = null
-          cache.probes.clear()
-          cache.imageProbes.clear()
-        }
-        if (!cache.doc) {
-          cache.doc = await PDFDocument.load(bytes)
-        }
-        let probes = cache.probes.get(targetPage)
-        if (!probes) {
-          const pageIndex = targetPage - 1
-          if (pageIndex < 0 || pageIndex >= cache.doc.getPageCount()) return
-          probes = probeTextStyles(cache.doc, pageIndex)
-          cache.probes.set(targetPage, probes)
-        }
         const pageIndex = targetPage - 1
-        const pdfPage = cache.doc.getPage(pageIndex)
-        const view = getPageView(pdfPage)
 
         let imgRegions = cache.imageProbes.get(targetPage)
         if (!imgRegions) {
           // Chạy sau probeTextStyles vì bước này viết lại nội dung trang trong bản dò
-          promoteNestedImages(cache.doc, pageIndex)
-          const probed = probePageImages(cache.doc, pageIndex)
+          promoteNestedImages(doc, pageIndex)
+          const probed = probePageImages(doc, pageIndex)
           imgRegions = probed.images.map((img) => {
             const [x0, y0, w, h] = [img.bbox.x, img.bbox.y, img.bbox.width, img.bbox.height]
             const c1 = pdfToView(view, x0, y0)
@@ -568,7 +592,7 @@ function App() {
         console.warn('probeTextStyles failed:', err)
       }
     })()
-  }, [bytes])
+  }, [bytes, loadPageStyles])
 
   const buildPdfBytes = useCallback(async () => {
     if (!bytes) throw new Error('Chưa có tài liệu để xử lý.')
@@ -792,13 +816,68 @@ function App() {
     const replacement = buildReplacementAnnotation(region, next, neighbors, undefined, currentPageDimensions.width)
     commit([...annotations,replacement], { action:'text_region.edited', description:'Chỉnh sửa vùng chữ', metadata:{ page:region.page, source:region.source } })
     setSelectedId(replacement.id)
-    setTextRegions((current)=>({...current,[region.page]:(current[region.page]||[]).filter((x)=>x.id!==region.id)}))
   }, [annotations, commit, textRegions, currentPageDimensions.width])
 
   const editTextAnnotation = useCallback((annotation: Annotation, next: string) => {
     if(next===annotation.text)return
     commit(annotations.map((a)=>a.id===annotation.id?{...a,text:next,backgroundColor:annotation.backgroundColor}:a),{action:'text.content_changed',description:'Chỉnh sửa nội dung văn bản',metadata:{page:annotation.page}})
   },[annotations,commit])
+
+  const visibleTextRegions = useMemo(
+    () => withoutReplacedRegions(textRegions, annotations),
+    [textRegions, annotations],
+  )
+
+  const addStyles = useCallback(async (targetPage: number, regions: TextRegion[]) => {
+    try {
+      const styles = await loadPageStyles(targetPage)
+      return styles ? enrichRegionsWithStyles(regions, styles.probes, styles.view) : regions
+    } catch (err) {
+      console.warn('probeTextStyles failed:', err)
+      return regions
+    }
+  }, [loadPageStyles])
+
+  const showMatch = useCallback((match: FindMatch) => {
+    const container = scrollContainerRef.current
+    const pageEl = container?.querySelector(`[data-page-number="${match.page}"]`)
+    if (container && pageEl) {
+      const pageRect = pageEl.getBoundingClientRect()
+      const top = pageRect.top - container.getBoundingClientRect().top + match.box.y * pageRect.height
+      container.scrollTo?.({ top: container.scrollTop + top - container.clientHeight / 3 })
+    }
+    setPage(match.page)
+  }, [])
+
+  const find = useFindReplace({
+    pdf,
+    open: findOpen,
+    annotations,
+    textRegions,
+    addStyles,
+    onShow: showMatch,
+    onReplaced: (next, { count, pages }) => {
+      commit(next, {
+        action: 'text.replaced',
+        description: 'Tìm và thay thế chữ',
+        metadata: { matchCount: count, pageCount: pages },
+      })
+      setSelectedId(null)
+      showStatusNotice(`Đã thay ${count} chỗ trên ${pages} trang`)
+    },
+    onBusy: setBusy,
+    onError: showStatusNotice,
+  })
+
+  const searchHits = useMemo(() => {
+    const hits = new Map<string, SearchHit>()
+    for (const m of find.matches) {
+      const active = m.targetKey === find.activeMatch?.targetKey
+      const { x, y, width, height } = m.box
+      hits.set(m.targetKey, { key: m.targetKey, page: m.page, x, y, width, height, active })
+    }
+    return Array.from(hits.values())
+  }, [find.matches, find.activeMatch])
 
   const scanCurrentPage = async () => {
     if (!pdf || ocrBusy) return
@@ -1201,6 +1280,7 @@ function App() {
             onToggleBoundingBoxes={isDesktop ? toggleBoundingBoxes : undefined}
           />
 
+          <IconButton label="Tìm và thay thế (Ctrl+F)" active={findOpen} onClick={() => setFindOpen((o) => !o)}><Search/></IconButton>
           <IconButton label="Xóa đối tượng đã chọn" onClick={deleteSelected} disabled={!selectedId}><Trash2/></IconButton>
           <IconButton label="Undo" onClick={() => { setHistoryIndex(i=>Math.max(0,i-1)); log('edit.undo', 'Hoàn tác thay đổi') }} disabled={!historyIndex}><Undo2/></IconButton>
           <IconButton label="Redo" onClick={() => { setHistoryIndex(i=>Math.min(history.length-1,i+1)); log('edit.redo', 'Làm lại thay đổi') }} disabled={historyIndex===history.length-1}><Redo2/></IconButton>
@@ -1266,7 +1346,7 @@ function App() {
                 commit(annotations.map((annotation) => (annotation.id === updated.id ? updated : annotation)))
                 setSelectedId(updated.id)
               }}
-              textRegions={textRegions}
+              textRegions={visibleTextRegions}
               onTextRegions={handleTextRegions}
               onEditRegion={editTextRegion}
               onEditAnnotation={editTextAnnotation}
@@ -1284,8 +1364,10 @@ function App() {
               showBoundingBoxes={showBoundingBoxes}
               aspectLocked={aspectLocked}
               pageImages={pageImages}
+              searchHits={searchHits}
             />
           </div>
+          {findOpen && <FindReplacePanel state={find} onClose={() => setFindOpen(false)} />}
           {isDesktop && (
             <PropertiesPanel
               selectedAnnotation={annotations.find((a) => a.id === selectedId) || null}

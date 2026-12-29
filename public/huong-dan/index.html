@@ -234,6 +234,20 @@
         <li>Chữ <b>xoay</b> (chữ dọc, chữ trên trang xoay) chưa sửa được: rê chuột thấy "Chữ xoay: chưa hỗ trợ sửa".</li>
       </ul>
     </div>
+    <h3>Tìm và thay thế chữ</h3>
+    <p>Nhấn <kbd>Ctrl</kbd> + <kbd>F</kbd> để tìm trong <b>cả tài liệu</b>, gồm chữ có sẵn, chữ bạn đã thêm và chữ đã nhận dạng bằng Scan OCR.</p>
+    <figure>
+      <a class="zoomable" href="img/30-pdf-tim-thay.jpg" target="_blank" rel="noopener" title="Bấm để xem ảnh kích thước đầy đủ"><img src="img/30-pdf-tim-thay.jpg" alt="Hộp Tìm và thay thế với danh sách 8 kết quả; các khối chữ khớp được tô vàng trên trang" loading="lazy" width="1440" height="800"></a>
+      <figcaption><span class="n">1</span> Nút mở hộp tìm kiếm. <span class="n">2</span> Chữ cần tìm; <kbd>Enter</kbd> tới kết quả sau, <kbd>Shift</kbd> + <kbd>Enter</kbd> về kết quả trước. <span class="n">3</span> Thay từng chỗ hoặc thay tất cả. <span class="n">4</span> Khối chữ chứa kết quả đang chọn (dữ liệu giả).</figcaption>
+    </figure>
+    <ul>
+      <li><b>Thay</b>: lần bấm đầu đưa bạn tới kết quả để xem trước, lần bấm sau mới thay. <b>Thay tất cả</b> là một bước, nhấn <kbd>Ctrl</kbd> + <kbd>Z</kbd> một lần là trả lại hết.</li>
+      <li>Để trống ô <i>Thay bằng</i> thì chữ tìm được sẽ bị xoá.</li>
+      <li>Bật <b>Đúng cả từ</b> khi tìm từ ngắn, ví dụ tìm "An" mà không dính "Anh".</li>
+      <li>Không thay được <b>chữ xoay</b>. Trang scan phải chạy <b>Scan OCR</b> trước mới tìm được.</li>
+      <li>Cụm từ có định dạng đổi giữa chừng (ví dụ nửa thường nửa đậm) có thể không được tìm thấy.</li>
+    </ul>
+    <div class="note warn"><b>Không dùng thay thế chữ làm cách ẩn danh duy nhất.</b> Tên viết khác đi, nằm trong ảnh hoặc bị tách định dạng sẽ còn sót. Hãy đọc lại file sau khi xuất.</div>
     <h3>Sửa ảnh có sẵn trong PDF</h3>
     <p>Logo, ảnh chữ ký, con dấu… có sẵn trong file cũng chọn được bằng công cụ <b>Chọn</b> (bật <i>Hiện khung bao</i> để thấy khung của từng ảnh).</p>
     <figure>
@@ -264,6 +278,7 @@
       <tbody>
         <tr><td>Lên một lớp / xuống một lớp</td><td><kbd>Ctrl</kbd> + <kbd>]</kbd> / <kbd>Ctrl</kbd> + <kbd>[</kbd></td></tr>
         <tr><td>Lên trên cùng / xuống dưới cùng</td><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>]</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>[</kbd></td></tr>
+        <tr><td>Tìm và thay thế chữ</td><td><kbd>Ctrl</kbd> + <kbd>F</kbd></td></tr>
         <tr><td>Hoàn tác (Undo)</td><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td></tr>
         <tr><td>Làm lại (Redo)</td><td><kbd>Ctrl</kbd> + <kbd>Y</kbd> hoặc <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td></tr>
       </tbody>
