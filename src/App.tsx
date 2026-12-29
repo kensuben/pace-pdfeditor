@@ -4,7 +4,7 @@ import {
   Highlighter, Image as ImageIcon, Minus, MousePointer2, PenLine,
   Plus, Redo2, RotateCw, Sparkles, Type, Undo2, Upload, LogIn, LogOut, ScanText,
   ImagePlus, FilePlus2, BadgeCheck, Trash2, ArrowUp, ArrowDown,
-  Settings, BoxSelect, Search, Stamp,
+  Settings, BoxSelect, Search, Stamp, Crop,
 } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -52,6 +52,11 @@ import {
   hasRow,
   hasWatermark,
   PageMarksPanel,
+  cropPages,
+  CropPanel,
+  type CropScope,
+  NO_CROP,
+  remapAnnotationsOnCrop,
 } from './pdf-editor'
 
 // Query version bypasses any previously cached worker response that may have
@@ -143,9 +148,11 @@ function App() {
   const [viewMode, setViewMode] = useState<'pdf' | 'word'>(() => {
     return typeof window !== 'undefined' && window.location.hash === '#/word-anonymizer' ? 'word' : 'pdf'
   })
-  const [findOpen, setFindOpen] = useState(false)
+  const [panel, setPanel] = useState<'find' | 'marks' | 'crop' | null>(null)
+  const [cropInsets, setCropInsets] = useState(NO_CROP)
+  const [cropPage, setCropPage] = useState(1)
+  const [cropScope, setCropScope] = useState<CropScope>('current')
   const [pageMarks, setPageMarks] = useState(EMPTY_PAGE_MARKS)
-  const [marksOpen, setMarksOpen] = useState(false)
   const [toolbarEl, setToolbarEl] = useState<HTMLDivElement | null>(null)
   const toolbarLayout = useToolbarLayout(toolbarEl, { isDesktop })
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -396,7 +403,8 @@ function App() {
       setHistory([[]])
       setHistoryIndex(0)
       setPageMarks(EMPTY_PAGE_MARKS)
-      setMarksOpen(false)
+      setPanel(null)
+      setCropInsets(NO_CROP)
       setSelectedId(null)
       setTextRegions({})
       setPageImages({})
@@ -418,8 +426,7 @@ function App() {
         // Ngoài màn hình PDF thì để nguyên tìm kiếm của trình duyệt
         if (!pdf || viewMode !== 'pdf') return
         e.preventDefault()
-        setMarksOpen(false)
-        setFindOpen(true)
+        setPanel('find')
         return
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
@@ -646,7 +653,7 @@ function App() {
   }, [bytes, annotations, pageMarks])
 
   const closePageMarks = () => {
-    setMarksOpen(false)
+    setPanel(null)
     log('document.page_marks_changed', 'Cập nhật watermark, đầu trang, chân trang', {
       watermark: hasWatermark(pageMarks),
       header: hasRow(pageMarks.header),
@@ -654,10 +661,11 @@ function App() {
     })
   }
 
-  const togglePageMarks = () => {
-    if (marksOpen) return closePageMarks()
-    setFindOpen(false)
-    setMarksOpen(true)
+  const togglePanel = (next: 'find' | 'marks' | 'crop') => {
+    if (panel === 'marks') closePageMarks()
+    setCropInsets(NO_CROP)
+    setCropPage(page)
+    setPanel(panel === next ? null : next)
   }
 
   const exportPdf = async () => {
@@ -837,6 +845,43 @@ function App() {
     }
   }
 
+  // Trang có thể bị xoá khi bảng cắt đang mở
+  const cropTarget = Math.min(cropPage, info?.pages ?? 1)
+
+  const changePageCrop = async (restore: boolean) => {
+    if (!bytes || !info) return
+    setBusy(true)
+    try {
+      const pages = cropScope === 'all' ? Array.from({ length: info.pages }, (_, i) => i + 1) : [cropTarget]
+      const { bytes: updatedBytes, transforms } = await cropPages(bytes, pages, restore ? null : cropInsets)
+      const loaded = await pdfjs.getDocument({ data: updatedBytes.slice() }).promise
+      const { history: newHistory, historyIndex: newHistoryIndex } = resetHistoryOnPageOp(
+        remapAnnotationsOnCrop(annotations, transforms),
+      )
+      setBytes(updatedBytes)
+      setPdf(loaded)
+      setInfo({ ...info, size: updatedBytes.byteLength })
+      setHistory(newHistory)
+      setHistoryIndex(newHistoryIndex)
+      setTextRegions({})
+      setPageImages({})
+      setSelectedId(null)
+      setCropInsets(NO_CROP)
+      setBytesVersion((v) => v + 1)
+      showStatusNotice(
+        restore
+          ? 'Đã hiện lại toàn trang'
+          : 'Đã cắt trang. Muốn bỏ, bấm "Hiện lại toàn trang"',
+      )
+      log('page.cropped', restore ? 'Hiện lại toàn trang' : 'Cắt trang', { pageCount: pages.length })
+    } catch (error) {
+      console.error(error)
+      alert(`Không thể cắt trang.\n\n${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const editTextRegion = useCallback((region: TextRegion, next: string) => {
     if (next === region.text) return
     const neighbors=textRegions[region.page]||[]
@@ -878,7 +923,7 @@ function App() {
 
   const find = useFindReplace({
     pdf,
-    open: findOpen,
+    open: panel === 'find',
     annotations,
     textRegions,
     addStyles,
@@ -1218,8 +1263,8 @@ function App() {
               </button>
               <IconButton
                 label="Watermark, đầu trang, chân trang"
-                active={marksOpen || hasPageMarks(pageMarks)}
-                onClick={togglePageMarks}
+                active={panel === 'marks' || hasPageMarks(pageMarks)}
+                onClick={() => togglePanel('marks')}
               >
                 <Stamp />
               </IconButton>
@@ -1251,6 +1296,9 @@ function App() {
                   </span>
                 )
               })()}
+              <IconButton label="Cắt trang" active={panel === 'crop'} onClick={() => togglePanel('crop')}>
+                <Crop />
+              </IconButton>
               <IconButton label="Xóa trang hiện tại" onClick={deleteCurrentPage} disabled={info.pages <= 1}>
                 <Trash2 />
               </IconButton>
@@ -1295,11 +1343,12 @@ function App() {
             hiddenGroups={toolbarLayout.hiddenGroups}
             onInsertImage={() => imageInput.current?.click()}
             onInsertPage={() => insertPdfInput.current?.click()}
-            onPageMarks={togglePageMarks}
+            onPageMarks={() => togglePanel('marks')}
             page={page}
             pageCount={info.pages}
             onMovePage={moveCurrentPage}
             onRotatePage={rotateCurrentPage}
+            onCropPage={() => togglePanel('crop')}
             canRotate={canRotatePage(annotations, page)}
             rotateLabel={
               canRotatePage(annotations, page)
@@ -1315,7 +1364,7 @@ function App() {
             onToggleBoundingBoxes={isDesktop ? toggleBoundingBoxes : undefined}
           />
 
-          <IconButton label="Tìm và thay thế (Ctrl+F)" active={findOpen} onClick={() => { if (marksOpen) closePageMarks(); setFindOpen((o) => !o) }}><Search/></IconButton>
+          <IconButton label="Tìm và thay thế (Ctrl+F)" active={panel === 'find'} onClick={() => togglePanel('find')}><Search/></IconButton>
           <IconButton label="Xóa đối tượng đã chọn" onClick={deleteSelected} disabled={!selectedId}><Trash2/></IconButton>
           <IconButton label="Undo" onClick={() => { setHistoryIndex(i=>Math.max(0,i-1)); log('edit.undo', 'Hoàn tác thay đổi') }} disabled={!historyIndex}><Undo2/></IconButton>
           <IconButton label="Redo" onClick={() => { setHistoryIndex(i=>Math.min(history.length-1,i+1)); log('edit.redo', 'Làm lại thay đổi') }} disabled={historyIndex===history.length-1}><Redo2/></IconButton>
@@ -1401,10 +1450,36 @@ function App() {
               pageImages={pageImages}
               searchHits={searchHits}
               pageMarks={pageMarks}
+              crop={
+                panel === 'crop'
+                  ? {
+                      page: cropScope === 'current' ? cropTarget : undefined,
+                      insets: cropInsets,
+                      onChange: setCropInsets,
+                    }
+                  : undefined
+              }
             />
           </div>
-          {marksOpen && <PageMarksPanel marks={pageMarks} onChange={setPageMarks} onClose={closePageMarks} />}
-          {findOpen && <FindReplacePanel state={find} onClose={() => setFindOpen(false)} />}
+          {panel === 'marks' && <PageMarksPanel marks={pageMarks} onChange={setPageMarks} onClose={closePageMarks} />}
+          {panel === 'find' && <FindReplacePanel state={find} onClose={() => setPanel(null)} />}
+          {panel === 'crop' && (
+            <CropPanel
+              insets={cropInsets}
+              onChange={setCropInsets}
+              scope={cropScope}
+              onScopeChange={setCropScope}
+              page={cropTarget}
+              onPageChange={(p) => {
+                setCropPage(p)
+                scrollToPage(p)
+              }}
+              pdf={pdf}
+              onApply={() => void changePageCrop(false)}
+              onRestore={() => void changePageCrop(true)}
+              onClose={() => togglePanel('crop')}
+            />
+          )}
           {isDesktop && (
             <PropertiesPanel
               selectedAnnotation={annotations.find((a) => a.id === selectedId) || null}
