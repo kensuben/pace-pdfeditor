@@ -1,3 +1,5 @@
+import { parseFieldLabel } from './fieldLabels'
+import { foldSearchString } from './normalize'
 import { LabelSuggestion, SuggestParagraph } from './types'
 
 function escapeRegex(str: string): string {
@@ -35,24 +37,55 @@ const AUTH_REGEX =
 
 // Contract number pattern: "Hợp đồng số" or "Số hợp đồng:"
 const CONTRACT_REGEX =
-  /(?:(?:hợp|hop)\s+(?:đồng|dong)\s+(?:số|so)|(?:số|so)\s+(?:hợp|hop)\s+(?:đồng|dong)\s*:)(?:\s*[:.-]\s*|\s+)([^\t\n,)\r]+?)(?=(?:\s+(?:ngày|ngay)\b)|[,)\t\n\r]|$)/gi
+  /(?:(?:hợp|hop)\s+(?:đồng|dong)\s+(?:số|so)|(?:số|so)\s+(?:hợp|hop)\s+(?:đồng|dong)\s*:|(?:contract|agreement)\s+(?:no|number)(?=\s*[.:]))(?:\s*[:.-]\s*|\s+)([^\t\n,)\r]+?)(?=(?:\s+(?:ngày|ngay)\b)|[,)\t\n\r]|$)/gi
 
-// Party pattern: "Bên A|B|C|D", "Bên mua", "Bên bán", etc. (with optional role in parentheses)
-// Must be at start of paragraph (or after tab) and followed by ":" or "\t"
-const PARTY_REGEX =
-  /(?:^|[\t\r\n])\s*(?:(?:\d+|[a-zA-Z]|[ivxIVX]+)[.)–—:-]\s*)*(?:bên|ben)\s+(?:[a-d]|mua|bán|ban|thuê|thue|cho\s+thuê|cho\s+thue|giao|nhận|nhan|cung\s+cấp|cung\s+cap|sử\s+dụng|su\s+dung)(?:\s*\([^)]*\))?(?:\s*:\s*|\t\s*)([^\t\r\n]+)/gi
+// Các nhãn dưới đây phải ở đầu dòng hoặc sau tab, theo sau là ":" hoặc tab; nhãn có thể viết kèm
+// bản dịch: "Bên A / Party A:", "Đại diện (Represented by):". Lưu ý khi dòng chỉ có nhãn và xuống
+// dòng là nhãn tiếng Anh ("Bên A:" ⏎ "Party A: …") thì không lấy nhãn tiếng Anh làm giá trị.
+const LABEL_START = String.raw`(?:^|[\t\r\n])\s*(?:(?:\d+|[a-zA-Z]|[ivxIVX]+)[.)–—:-]\s*)*`
+const LABEL_END =
+  String.raw`(?:\s*\([^)]*\))?(?:[ ]*\/[ ]*[^:\t\r\n]{1,40}?)?(?:\s*:\s*|\t\s*)` +
+  String.raw`(?!\s*(?:party\s+[a-d]|represented\s+by|title|position|account\s+name|bank)\s*[:\t\r\n])([^\t\r\n]+)`
 
-// Representative pattern: "Đại diện", "Người đại diện", "Đại diện bởi", "Đại diện theo pháp luật"
-// Must be at start of paragraph or after tab and followed by ":" or "\t"
-const REP_REGEX =
-  /(?:^|[\t\r\n])\s*(?:(?:\d+|[a-zA-Z]|[ivxIVX]+)[.)–—:-]\s*)*(?:người\s+đại\s+diện|nguoi\s+dai\s+dien|đại\s+diện\s+theo\s+pháp\s+luật|dai\s+dien\s+theo\s+phap\s+luat|đại\s+diện\s+bởi|dai\s+dien\s+boi|đại\s+diện|dai\s+dien)(?:\s*:\s*|\t\s*)([^\t\r\n]+)/gi
+function labelRegex(labels: string, start = LABEL_START): RegExp {
+  return new RegExp(`${start}(?:${labels})${LABEL_END}`, 'gi')
+}
 
-// Position pattern: "Chức vụ" ONLY at start of line (after numbering/spaces) OR immediately after tab "\t"
-const POS_REGEX =
-  /(?:^|[\t\r\n])\s*(?:(?:\d+|[a-zA-Z]|[ivxIVX]+)[.)–—:-]\s*)*(?:chức|chuc)\s+(?:vụ|vu)(?:\s*:\s*|\t\s*)([^\t\r\n]+)/gi
+const PARTY_REGEX = labelRegex(
+  String.raw`(?:bên|ben)\s+(?:[a-d]|mua|bán|ban|thuê|thue|cho\s+thuê|cho\s+thue|giao|nhận|nhan|cung\s+cấp|cung\s+cap|sử\s+dụng|su\s+dung)|party\s+[a-d]`
+)
 
-const TITLE_PREFIX_REGEX =
-  /^(?:ông\s*\/\s*bà|ong\s*\/\s*ba|ông\.|ong\.|bà\.|ba\.|mr\.|mrs\.|ms\.|ông|ong|bà|ba|mr|mrs|ms)(?=\s|$|[:.-])(?:\s*[:.-]\s*|\s+)/iu
+const REP_REGEX = labelRegex(
+  String.raw`(?:(?:người|nguoi)\s+)?(?:đại|dai)\s+(?:diện|dien)(?:\s+theo\s+(?:pháp|phap)\s+(?:luật|luat)|\s+(?:bởi|boi))?|(?:legally\s+)?represented\s+by|(?:legal\s+|authori[sz]ed\s+)?representative`
+)
+
+// Chức vụ thường nằm cùng dòng với người đại diện, cách nhau bằng tab hoặc nhiều khoảng trắng
+const POS_REGEX = labelRegex(
+  String.raw`(?:chức|chuc)\s+(?:vụ|vu|danh)|title|position`,
+  String.raw`(?:${LABEL_START}|[ \u00a0]{2,})`
+)
+
+const ACCOUNT_NAME_REGEX = labelRegex(
+  String.raw`(?:tên|ten)\s+(?:(?:chủ|chu)\s+)?(?:tài|tai)\s+(?:khoản|khoan)|(?:chủ|chu)\s+(?:tài|tai)\s+(?:khoản|khoan)|account\s+(?:name|holder)|beneficiary(?:\s+name)?`
+)
+
+const BANK_REGEX = labelRegex(
+  String.raw`(?:(?:tại|tai|tên|ten)\s+)?(?:ngân|ngan)\s+(?:hàng|hang)(?:\s+(?:thụ|thu)\s+(?:hưởng|huong))?|(?:beneficiary\s+)?bank(?:\s+name)?`
+)
+
+const ENGLISH_LABEL_REGEX =
+  /^\s*(?:(?:\d+|[a-z]|[ivx]+)[.)–—:-]\s*)*(?:party|legal|represent|authori|account|beneficiary)/i
+
+const ENGLISH_ORG_REGEX =
+  /(?<![\p{L}\p{N}])(?:co\.?,?\s*ltd|ltd|limited|company|corporation|corp|inc|jsc|llc|group|school|institute|academy|university|cent(?:er|re)|bank|foundation)(?![\p{L}\p{N}])/iu
+
+const TITLE_WORD = String.raw`(?:ông|ong|bà|ba|mrs|mr|ms)\.?`
+const TITLE_PREFIX_REGEX = new RegExp(
+  String.raw`^${TITLE_WORD}(?:\s*\/\s*${TITLE_WORD})?(?=\s|$|[:.-])(?:\s*[:.-]\s*|\s+)`,
+  'iu'
+)
+/** Ô chỉ ghi "Ông", "Ông/Bà" (chưa điền tên): không phải giá trị cần che. */
+const TITLE_ONLY_REGEX = new RegExp(String.raw`^${TITLE_WORD}(?:\s*\/\s*${TITLE_WORD})?$`, 'iu')
 
 const CONTRACT_LABEL_NAMES = [
   'chức vụ',
@@ -123,7 +156,7 @@ function isLabelName(str: string): boolean {
     .normalize('NFC')
     .replace(/^[:;,.\-_()"'“”‘’…\s]+/, '')
     .replace(/[:;,.\-_()"'“”‘’…\s]+$/, '')
-  return CONTRACT_LABEL_NAMES.includes(norm)
+  return CONTRACT_LABEL_NAMES.includes(norm) || parseFieldLabel(str) !== null
 }
 
 function isLabelPrefix(str: string): boolean {
@@ -147,10 +180,20 @@ function isValidValue(str: string): boolean {
   if (str.length < 3) return false
   // Check if string is only placeholder characters (dots, underscores, dashes, ellipsis)
   if (/^[\s._…\-–—]+$/.test(str)) return false
+  if (TITLE_ONLY_REGEX.test(str)) return false
   return true
 }
 
+function looksLikeOrganization(val: string): boolean {
+  return ENGLISH_ORG_REGEX.test(val) || findOrgKeyword(val) !== -1
+}
+
 function cutOrgPrefix(val: string): string {
+  const idx = findOrgKeyword(val)
+  return idx === -1 ? val : val.slice(idx)
+}
+
+function findOrgKeyword(val: string): number {
   let earliestIdx = -1
   for (const kw of ORG_KEYWORDS) {
     const rx = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(kw)}(?![\\p{L}\\p{N}])`, 'gui')
@@ -161,10 +204,7 @@ function cutOrgPrefix(val: string): string {
       }
     }
   }
-  if (earliestIdx !== -1) {
-    return val.slice(earliestIdx)
-  }
-  return val
+  return earliestIdx
 }
 
 function getOccurrenceSources(
@@ -180,6 +220,40 @@ function getOccurrenceSources(
     if (res.length > 0) return res
   }
   return [p.source]
+}
+
+// Tên viết tắt của một bên: Sau đây gọi tắt là “ABC” / Hereinafter referred to as “ABC”
+const SHORT_NAME_REGEX =
+  /(?:(?:gọi|viết|goi|viet)\s+(?:(?:tắt|tat)\s+)?(?:là|la)|referred\s+to\s+as|hereinafter(?:\s+called)?)\s*:?\s*["“”'‘’«]\s*([^"“”'‘’«»\t\n]{2,60}?)\s*["“”'’»]/giu
+const GENERIC_SHORT_NAME_REGEX =
+  /^(?:the )?(?:ben|party|parties|khach hang|nha cung cap|client|customer|supplier|company|cong ty|hop dong|agreement|contract|doi tac|partner|don vi|chuong trinh|dich vu|services?|program(?:me)?)(?:\s|$)/
+
+interface NamedMatch {
+  mapKey: string
+  kind: string
+  hint: string
+  groupIdx: number
+  order?: number
+  cellId?: string
+  english: boolean
+  party?: string
+}
+
+const PARTY_LETTER_REGEX = /(?:bên|ben|party)\s+([a-d])(?![\p{L}\p{N}])/iu
+
+/**
+ * Tên tiếng Anh đi cặp với tên tiếng Việt khi: hai dòng cùng một ô bảng; hoặc "Party A" với "Bên A";
+ * hoặc nhãn tiếng Anh nằm ngay dưới nhãn tiếng Việt cùng loại.
+ */
+function findVietnamesePair(named: NamedMatch[], cur: NamedMatch): NamedMatch | undefined {
+  return named
+    .filter((n) => {
+      if (n.kind !== cur.kind || n.hint !== cur.hint) return false
+      if (cur.cellId && n.cellId === cur.cellId) return true
+      if (!cur.english || n.english) return false
+      return cur.party ? n.party === cur.party : cur.groupIdx - n.groupIdx <= 2
+    })
+    .pop()
 }
 
 export function suggestFromLabels(paragraphs: SuggestParagraph[]): LabelSuggestion[] {
@@ -199,14 +273,20 @@ export function suggestFromLabels(paragraphs: SuggestParagraph[]): LabelSuggesti
     }
   }
 
+  // Tên bên/người đã gặp, để ghép tên tiếng Anh với tên tiếng Việt của cùng một bên
+  const named: NamedMatch[] = []
+  let groupIdx = -1
+
   for (const [paraKey, groupParas] of paraGroups.entries()) {
+    groupIdx++
     const rawMatches: Array<{
       kind: 'organization' | 'representative' | 'keyword'
-      hint: 'party' | 'representative' | 'position' | 'authorization' | 'contractNo'
+      hint: 'party' | 'representative' | 'position' | 'authorization' | 'contractNo' | 'bank'
       value: string
       normVal: string
       stream: 'original' | 'body'
       sources: ('body' | 'deleted')[]
+      label?: string
     }> = []
 
     for (const p of groupParas) {
@@ -288,6 +368,7 @@ export function suggestFromLabels(paragraphs: SuggestParagraph[]): LabelSuggesti
             value: cleaned,
             normVal: cleaned.toLowerCase().normalize('NFC'),
             stream,
+            label: partyMatch[0],
             sources: getOccurrenceSources(p, valStart, valEnd),
           })
         }
@@ -299,7 +380,7 @@ export function suggestFromLabels(paragraphs: SuggestParagraph[]): LabelSuggesti
       while ((repMatch = REP_REGEX.exec(text)) !== null) {
         let rawVal = repMatch[1] || ''
         // Up to next "Chức vụ" label / tab / newline
-        const posLabelIdx = rawVal.search(/(?:(?:^|[\s\t])(?:chức|chuc)\s+(?:vụ|vu)\s*[:.-]?|\t)/i)
+        const posLabelIdx = rawVal.search(/(?:(?:^|[\s\t])(?:chức|chuc)\s+(?:vụ|vu)\s*[:.-]?|\s(?:title|position)\s*:|\t)/i)
         if (posLabelIdx !== -1) {
           rawVal = rawVal.slice(0, posLabelIdx)
         }
@@ -319,6 +400,7 @@ export function suggestFromLabels(paragraphs: SuggestParagraph[]): LabelSuggesti
             value: cleaned,
             normVal: cleaned.toLowerCase().normalize('NFC'),
             stream,
+            label: repMatch[0],
             sources: getOccurrenceSources(p, valStart, valEnd),
           })
         }
@@ -351,6 +433,36 @@ export function suggestFromLabels(paragraphs: SuggestParagraph[]): LabelSuggesti
         }
       }
     }
+
+    // 6. Chủ tài khoản và ngân hàng
+    for (const p of groupParas) {
+      const text = p.text || ''
+      const stream = p.stream ?? (p.source === 'deleted' ? 'original' : 'body')
+      for (const [regex, isBank] of [
+        [ACCOUNT_NAME_REGEX, false],
+        [BANK_REGEX, true],
+      ] as const) {
+        for (const m of text.matchAll(regex)) {
+          let cleaned = cleanValue(m[1])
+          const isOrg = !isBank && looksLikeOrganization(cleaned)
+          if (isOrg) cleaned = cleanValue(cutOrgPrefix(cleaned))
+          if (!isBank && !isOrg) cleaned = cleanValue(cleaned.replace(TITLE_PREFIX_REGEX, ''))
+          if (!isValidValue(cleaned) || isLabelName(cleaned) || isLabelPrefix(cleaned)) continue
+          const valStart = m.index + m[0].length - m[1].length + Math.max(0, m[1].indexOf(cleaned))
+          rawMatches.push({
+            kind: isBank ? 'keyword' : isOrg ? 'organization' : 'representative',
+            hint: isBank ? 'bank' : isOrg ? 'party' : 'representative',
+            value: cleaned,
+            normVal: cleaned.toLowerCase().normalize('NFC'),
+            stream,
+            sources: getOccurrenceSources(p, valStart, valStart + cleaned.length),
+            label: m[0],
+          })
+        }
+      }
+    }
+
+    const cellId = groupParas[0].cellId
 
     // Filter out truncated body stream suggestions when the original stream has the full value
     for (const match of rawMatches) {
@@ -387,14 +499,52 @@ export function suggestFromLabels(paragraphs: SuggestParagraph[]): LabelSuggesti
           }
         }
       } else {
+        const current: NamedMatch = {
+          mapKey,
+          kind: match.kind,
+          hint: match.hint,
+          groupIdx,
+          order: groupParas[0].order,
+          cellId,
+          english: ENGLISH_LABEL_REGEX.test(match.label ?? ''),
+          party: PARTY_LETTER_REGEX.exec(match.label ?? '')?.[1].toLowerCase(),
+        }
+        const pair = match.kind === 'keyword' ? undefined : findVietnamesePair(named, current)
+        const base = pair && map.get(pair.mapKey)
         map.set(mapKey, {
           kind: match.kind,
           hint: match.hint,
           value: match.value,
           count: 1,
           sources: [...match.sources],
+          ...(base ? { aliasOf: base.aliasOf ?? base.value } : {}),
         })
+        named.push(current)
       }
+    }
+  }
+
+  // Tên viết tắt chỉ nhận khi có bên đứng trước, có chữ in hoa liền nhau và không phải từ chung
+  // ("KHÁCH HÀNG", "Bên A"…); ghép vào chính bên đó.
+  for (const p of paragraphs) {
+    for (const m of (p.text || '').matchAll(SHORT_NAME_REGEX)) {
+      const value = cleanValue(m[1])
+      if (!/\p{Lu}{2,}/u.test(value) || GENERIC_SHORT_NAME_REGEX.test(foldSearchString(value))) continue
+      const owner = named
+        .filter((n) => n.hint === 'party' && n.order !== undefined && n.order <= (p.order ?? -1))
+        .reduce<NamedMatch | undefined>((best, n) => (!best || n.order! >= best.order! ? n : best), undefined)
+      const base = owner && map.get(owner.mapKey)
+      const mapKey = `organization|party|${value.toLowerCase()}`
+      if (!base || map.has(mapKey)) continue
+      const start = m.index + m[0].indexOf(m[1])
+      map.set(mapKey, {
+        kind: 'organization',
+        hint: 'party',
+        value,
+        count: 1,
+        sources: getOccurrenceSources(p, start, start + m[1].length),
+        aliasOf: base.aliasOf ?? base.value,
+      })
     }
   }
 

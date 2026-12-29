@@ -8,6 +8,7 @@ import {
   readXmlText,
 } from './hiddenText'
 import { foldSearchString } from './normalize'
+import { findSensitiveInParagraph } from './fieldLabels'
 import { findSensitive, isMaskedValue, normalizePhone } from './sensitive'
 import { buildParagraphStream, findKeywordMatches } from './textReplace'
 import {
@@ -180,7 +181,7 @@ export async function scanResidual(
           // 1. Regular stream (w:t) with virtual separators
           const bodyStream = buildParagraphStream(p, 'body')
           if (bodyStream.streamText.trim()) {
-            const sensitiveMatches = findSensitive(bodyStream.streamText)
+            const sensitiveMatches = findSensitiveInParagraph(bodyStream.streamText, p)
             for (const sMatch of sensitiveMatches) {
               if (!maskKinds[sMatch.kind]) continue
               if (keepValues.includes(sMatch.normalized)) continue
@@ -200,7 +201,7 @@ export async function scanResidual(
           if (hasDel) {
             const origStream = buildParagraphStream(p, 'original')
             if (origStream.streamText.trim()) {
-              const sensitiveMatches = findSensitive(origStream.streamText)
+              const sensitiveMatches = findSensitiveInParagraph(origStream.streamText, p)
               for (const sMatch of sensitiveMatches) {
                 if (!maskKinds[sMatch.kind]) continue
                 if (keepValues.includes(sMatch.normalized)) continue

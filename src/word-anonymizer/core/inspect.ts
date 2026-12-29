@@ -3,7 +3,8 @@ import { OOXML_NAMESPACES } from './constants'
 import { normalizeString } from './normalize'
 import { findSensitive, normalizePhone } from './sensitive'
 import { suggestFromLabels } from './entitySuggest'
-import { findEntityMatches, findKeywordMatches } from './textReplace'
+import { type FieldKind, findSensitiveInParagraph, hasOwnLabel, labelLeftOfCell } from './fieldLabels'
+import { buildParagraphStream, findEntityMatches, findKeywordMatches } from './textReplace'
 import {
   CustomEntity,
   DeletedTextHit,
@@ -17,6 +18,7 @@ import {
   SensitiveKind,
   SuggestParagraph,
 } from './types'
+import { findSignatures, type SignatureLine } from './signatureBlock'
 import { parseXml } from './xml'
 import { loadSafeDocx } from './zip'
 
@@ -37,20 +39,6 @@ export async function inspectDeletedText(
   const isZip = typeof (input as JSZip).file === 'function'
   const zip = isZip ? (input as JSZip) : await loadSafeDocx(input as ArrayBuffer)
   return scanDeletedText(zip, entities)
-}
-
-function getDirectParagraphTNodes(p: Element): Element[] {
-  const allT = Array.from(p.getElementsByTagNameNS(OOXML_NAMESPACES.w, 't'))
-  return allT.filter((tNode) => {
-    let curr = tNode.parentElement
-    while (curr && curr !== p) {
-      if (curr.localName === 'p' && curr.namespaceURI === OOXML_NAMESPACES.w) {
-        return false
-      }
-      curr = curr.parentElement
-    }
-    return true
-  })
 }
 
 async function scanDeletedText(
@@ -106,8 +94,15 @@ async function scanDeletedText(
   return hits
 }
 
-const CELL_LABEL_REGEX =
-  /^\s*(?:(?:\d+|[a-zA-Z]|[ivxIVX]+)[.)–—:-]\s*)*(?:(?:bên|ben)\s+(?:[a-d]|mua|bán|ban|thuê|thue|cho\s+thuê|cho\s+thue|giao|nhận|nhan|cung\s+cấp|cung\s+cap|sử\s+dụng|su\s+dung)(?:\s*\([^)]*\))?|(?:người\s+đại\s+diện|nguoi\s+dai\s+dien|đại\s+diện\s+theo\s+pháp\s+luật|dai\s+dien\s+theo\s+phap\s+luat|đại\s+diện\s+bởi|dai\s+dien\s+boi|đại\s+diện|dai\s+dien)|(?:chức|chuc)\s+(?:vụ|vu)|(?:giấy|giay)\s+(?:ủy|uỷ|uy)\s+(?:quyền|quyen)(?:\s*(?:số|so))?|(?:hợp|hop)\s+(?:đồng|dong)(?:\s*(?:số|so))?|(?:số|so)\s+(?:hợp|hop)\s+(?:đồng|dong))\s*[:.-]?\s*$/i
+const SUGGEST_LABEL_KINDS = new Set<FieldKind>([
+  'party',
+  'representative',
+  'position',
+  'authorization',
+  'contractNo',
+  'accountName',
+  'bank',
+])
 
 function extractParagraphStreams(p: Element): {
   bodyText: string
@@ -152,6 +147,17 @@ function extractParagraphStreams(p: Element): {
         }
         return
       }
+      if (
+        (el.localName === 'br' || el.localName === 'cr') &&
+        el.namespaceURI === OOXML_NAMESPACES.w
+      ) {
+        if (!inDel) bodyText += '\n'
+        if (!inIns) {
+          originalText += '\n'
+          originalCharSources.push(inDel ? 'deleted' : 'body')
+        }
+        return
+      }
       if (el.localName === 't' && el.namespaceURI === OOXML_NAMESPACES.w && !inDel) {
         const textContent = el.textContent || ''
         bodyText += textContent
@@ -181,6 +187,73 @@ function extractParagraphStreams(p: Element): {
 
   walk(p, false, false)
   return { bodyText, deletedText, originalText, originalCharSources }
+}
+
+/** Đưa khối chữ ký (phần thân và từng cột của bảng) về dạng "nhãn: giá trị" cho suggestFromLabels. */
+function signatureSuggestions(doc: Document, path: string): SuggestParagraph[] {
+  const isW = (n: Node, name: string): n is Element =>
+    n.nodeType === 1 &&
+    (n as Element).localName === name &&
+    (n as Element).namespaceURI === OOXML_NAMESPACES.w
+
+  const flows: Element[][] = []
+  const body: Element[] = []
+  for (const p of Array.from(doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'p'))) {
+    let n: Node | null = p.parentNode
+    while (n && !isW(n, 'tc')) n = n.parentNode
+    if (!n) body.push(p)
+  }
+  flows.push(body)
+  for (const tbl of Array.from(doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'tbl'))) {
+    const cols: Element[][] = []
+    for (const tr of Array.from(tbl.childNodes)) {
+      if (!isW(tr, 'tr')) continue
+      Array.from(tr.childNodes)
+        .filter((n): n is Element => isW(n, 'tc'))
+        .forEach((tc, c) => {
+          const ps = Array.from(tc.childNodes).filter((n): n is Element => isW(n, 'p'))
+          ;(cols[c] ??= []).push(...ps)
+        })
+    }
+    flows.push(...cols)
+  }
+
+  const out: SuggestParagraph[] = []
+  flows.forEach((flow, fIdx) => {
+    const original: SignatureLine[] = []
+    const current: SignatureLine[] = []
+    for (const p of flow) {
+      const { bodyText, originalText, originalCharSources } = extractParagraphStreams(p)
+      let offset = 0
+      for (const text of originalText.split('\n')) {
+        original.push({ text, sources: originalCharSources.slice(offset, offset + text.length) })
+        offset += text.length + 1
+      }
+      for (const text of bodyText.split('\n')) {
+        current.push({ text, sources: new Array<'body' | 'deleted'>(text.length).fill('body') })
+      }
+    }
+    const changed = current.some((l, i) => l.text !== original[i]?.text)
+    for (const [stream, lines] of [
+      ['original', original],
+      ['body', changed ? current : []],
+    ] as const) {
+      findSignatures(lines).forEach((hit, hIdx) => {
+        const prefix = hit.role === 'name' ? 'Đại diện:\t' : 'Chức vụ:\t'
+        const charSources = new Array<'body' | 'deleted'>(prefix.length)
+          .fill('body')
+          .concat(hit.sources)
+        out.push({
+          text: prefix + hit.text,
+          source: charSources.includes('deleted') ? 'deleted' : 'body',
+          charSources,
+          paraId: `${path}#sign_${fIdx}_${hIdx}`,
+          stream,
+        })
+      })
+    }
+  })
+  return out
 }
 
 export async function inspectLoadedDocx(
@@ -482,6 +555,7 @@ export async function inspectLoadedDocx(
   }
 
   const suggestParagraphs: SuggestParagraph[] = []
+  let orderBase = 0
 
   for (const path of entries) {
     if (path.startsWith('word/') && path.endsWith('.xml') && path !== 'word/people.xml') {
@@ -507,6 +581,7 @@ export async function inspectLoadedDocx(
               source: originalCharSources.includes('deleted') ? 'deleted' : 'body',
               charSources: originalCharSources,
               paraId: `${path}#p_${pIdx}`,
+              order: orderBase + pIdx,
               stream: 'original',
             })
           }
@@ -515,23 +590,22 @@ export async function inspectLoadedDocx(
               text: bodyText,
               source: 'body',
               paraId: `${path}#p_${pIdx}`,
+              order: orderBase + pIdx,
               stream: 'body',
             })
           }
         }
 
-        const tNodes = getDirectParagraphTNodes(p)
-        if (tNodes.length === 0) continue
-        const paraText = tNodes.map((n) => n.textContent || '').join('')
-        if (!paraText.trim()) continue
-
-        const matches = findSensitive(paraText)
+        // Cùng luồng chữ (có tab, xuống dòng) với bước thay thế để danh sách khớp với kết quả che
+        const matches = findSensitiveInParagraph(buildParagraphStream(p, 'body').streamText, p)
         for (const m of matches) {
           addSensitiveFinding(m.kind, m.value, m.normalized)
         }
       }
 
       if (isSuggestPart) {
+        suggestParagraphs.push(...signatureSuggestions(doc, path))
+
         const tables = Array.from(doc.getElementsByTagNameNS(OOXML_NAMESPACES.w, 'tbl'))
         for (let tIdx = 0; tIdx < tables.length; tIdx++) {
           const tbl = tables[tIdx]
@@ -551,69 +625,67 @@ export async function inspectLoadedDocx(
                 (n as Element).namespaceURI === OOXML_NAMESPACES.w
             ) as Element[]
 
-            for (let cIdx = 0; cIdx < cells.length - 1; cIdx++) {
-              const leftCell = cells[cIdx]
-              const rightCell = cells[cIdx + 1]
+            for (let cIdx = 1; cIdx < cells.length; cIdx++) {
+              const label = labelLeftOfCell(cells[cIdx])
+              if (!label || !SUGGEST_LABEL_KINDS.has(label.kind)) continue
 
-              const leftParas = Array.from(leftCell.childNodes).filter(
-                (n) =>
-                  n.nodeType === 1 &&
-                  (n as Element).localName === 'p' &&
-                  (n as Element).namespaceURI === OOXML_NAMESPACES.w
-              ) as Element[]
-
-              const leftTexts: string[] = []
-              for (const lp of leftParas) {
-                const { originalText } = extractParagraphStreams(lp)
-                if (originalText.trim()) leftTexts.push(originalText.trim())
-              }
-              const leftCombined = leftTexts.join(' ').trim()
-
-              if (CELL_LABEL_REGEX.test(leftCombined)) {
-                const rightParas = Array.from(rightCell.childNodes).filter(
-                  (n) =>
-                    n.nodeType === 1 &&
-                    (n as Element).localName === 'p' &&
-                    (n as Element).namespaceURI === OOXML_NAMESPACES.w
-                ) as Element[]
-
-                const rightTexts: string[] = []
-                const rightSources: ('body' | 'deleted')[] = []
-                for (let rpIdx = 0; rpIdx < rightParas.length; rpIdx++) {
-                  const { originalText, originalCharSources } = extractParagraphStreams(
-                    rightParas[rpIdx]
-                  )
-                  if (rpIdx > 0 && originalText.trim()) {
-                    rightTexts.push(' ')
-                    rightSources.push('body')
-                  }
-                  rightTexts.push(originalText)
-                  rightSources.push(...originalCharSources)
+              const cellId = `${path}#tbl_${tIdx}_tr_${rIdx}_tc_${cIdx}`
+              const prefix = `${label.text}:\t`
+              const firstP = cells[cIdx].getElementsByTagNameNS(OOXML_NAMESPACES.w, 'p')[0]
+              const lines: { text: string; sources: ('body' | 'deleted')[] }[] = []
+              const bodyLines: typeof lines = []
+              for (const node of Array.from(cells[cIdx].childNodes)) {
+                const el = node as Element
+                if (
+                  node.nodeType !== 1 ||
+                  el.localName !== 'p' ||
+                  el.namespaceURI !== OOXML_NAMESPACES.w
+                ) {
+                  continue
                 }
-
-                const rightCombined = rightTexts.join('')
-                if (rightCombined.trim()) {
-                  const labelClean = leftCombined.replace(/[:.-]+$/, '').trim()
-                  const prefix = `${labelClean}:\t`
-                  const prefixSources: ('body' | 'deleted')[] = new Array(prefix.length).fill(
-                    'body'
-                  )
-                  const fullText = prefix + rightCombined
-                  const fullSources = prefixSources.concat(rightSources)
-
-                  suggestParagraphs.push({
-                    text: fullText,
-                    source: fullSources.includes('deleted') ? 'deleted' : 'body',
-                    charSources: fullSources,
-                    paraId: `${path}#tbl_${tIdx}_tr_${rIdx}_tc_${cIdx}`,
-                    stream: 'original',
+                const { bodyText, originalText, originalCharSources } =
+                  extractParagraphStreams(el)
+                bodyLines.push(
+                  ...bodyText.split('\n').map((text) => ({
+                    text,
+                    sources: new Array<'body' | 'deleted'>(text.length).fill('body'),
+                  }))
+                )
+                let offset = 0
+                for (const text of originalText.split('\n')) {
+                  lines.push({
+                    text,
+                    sources: originalCharSources.slice(offset, offset + text.length),
                   })
+                  offset += text.length + 1
                 }
               }
+
+              // Hai dòng có chữ đầu tiên: bản tiếng Việt và bản tiếng Anh của cùng một giá trị
+              const pushLines = (all: typeof lines, stream: 'original' | 'body') =>
+                all.filter((l) => l.text.trim()).slice(0, 2).forEach((line, lIdx) => {
+                if (hasOwnLabel(line.text) || (lIdx > 0 && line.text.includes(':'))) return
+                const charSources = new Array<'body' | 'deleted'>(prefix.length)
+                  .fill('body')
+                  .concat(line.sources)
+                suggestParagraphs.push({
+                  text: prefix + line.text,
+                  source: charSources.includes('deleted') ? 'deleted' : 'body',
+                  charSources,
+                  paraId: `${cellId}_l_${lIdx}`,
+                  cellId,
+                  order: orderBase + paragraphs.indexOf(firstP),
+                  stream,
+                })
+              })
+              pushLines(lines, 'original')
+              // Có Track Changes: tên vừa được chèn chỉ nằm trong bản hiện hành
+              if (bodyLines.some((l, i) => l.text !== lines[i]?.text)) pushLines(bodyLines, 'body')
             }
           }
         }
       }
+      orderBase += paragraphs.length
     }
 
     if (path.endsWith('.rels')) {

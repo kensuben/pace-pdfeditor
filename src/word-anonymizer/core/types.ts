@@ -74,7 +74,7 @@ export interface DeletedTextHit {
 }
 
 export type SuggestionKind = 'organization' | 'representative' | 'keyword'
-export type SuggestionHint = 'party' | 'representative' | 'position' | 'authorization' | 'contractNo'
+export type SuggestionHint = 'party' | 'representative' | 'position' | 'authorization' | 'contractNo' | 'bank'
 
 export interface LabelSuggestion {
   kind: SuggestionKind
@@ -82,6 +82,8 @@ export interface LabelSuggestion {
   hint: SuggestionHint
   count: number
   sources: ('body' | 'deleted')[]
+  /** Giá trị tiếng Việt đi cặp: đây là tên tiếng Anh của cùng một bên/người. */
+  aliasOf?: string
 }
 
 export interface SuggestParagraph {
@@ -89,6 +91,10 @@ export interface SuggestParagraph {
   source: 'body' | 'deleted'
   charSources?: ('body' | 'deleted')[]
   paraId?: string | number
+  /** Các dòng trong cùng một ô bảng có chung cellId. */
+  cellId?: string
+  /** Thứ tự đoạn trong tài liệu, để ghép tên viết tắt với bên đứng ngay trước. */
+  order?: number
   stream?: 'original' | 'body'
 }
 
